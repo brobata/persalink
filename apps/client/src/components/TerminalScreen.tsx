@@ -31,6 +31,7 @@ import { Dock, type DockItem } from './ui/Dock';
 import { AnswerBar } from './ui/AnswerBar';
 import { useAnswerSend } from './ui/AnswerChips';
 import { readout } from '../lib/readout';
+import { slashMenuKeys, slashMenuSteps } from '../lib/slashMenu';
 import { ReconnectBanner } from './ui/Reconnect';
 import { sessionTitle, stateKey, stateWord } from '../lib/sessionState';
 import {
@@ -1564,14 +1565,29 @@ export function TerminalScreen() {
         kbDismissTimer = null;
       }
     };
-    // Was the tap on (±1 row of) the cursor's line — the de-facto input field?
-    const tapOnCursorRow = () => {
+    // The screen row under the tap, and the visible rows' text.
+    const tappedScreenRow = () => {
       const screen = term.element?.querySelector('.xterm-screen');
-      if (!screen) return false;
+      if (!screen) return -1;
       const rect = screen.getBoundingClientRect();
       const cellH = rect.height / term.rows;
-      if (cellH <= 0) return false;
-      const tappedRow = Math.floor((touchStartY - rect.top) / cellH);
+      return cellH > 0 ? Math.floor((touchStartY - rect.top) / cellH) : -1;
+    };
+    const visibleLines = () => {
+      const buf = term.buffer.active;
+      const out: string[] = [];
+      for (let i = 0; i < term.rows; i++) out.push(buf.getLine(buf.viewportY + i)?.translateToString(true) ?? '');
+      return out;
+    };
+    // A slash-menu tap's arrows are counted from the screen as it was; until
+    // Claude Code redraws, another tap would count from the stale highlight
+    // and overshoot. So menu taps wait for the next output (or 1s at most).
+    let menuLockedUntil = 0;
+    const menuRedrawDisp = term.onWriteParsed(() => { menuLockedUntil = 0; });
+    // Was the tap on (±1 row of) the cursor's line — the de-facto input field?
+    const tapOnCursorRow = () => {
+      const tappedRow = tappedScreenRow();
+      if (tappedRow < 0) return false;
       const buf = term.buffer.active;
       return Math.abs(tappedRow - (buf.baseY + buf.cursorY - buf.viewportY)) <= 1;
     };
@@ -1700,6 +1716,19 @@ export function TerminalScreen() {
           try { navigator.vibrate?.(10); } catch { /* unsupported */ }
           sendInput('\t');
           velocity = 0;
+          return;
+        }
+        // A tap on a command in Claude Code's slash menu fills it into the
+        // prompt (arrows onto it, then Tab). The keyboard stays as it is.
+        const row = tappedScreenRow();
+        const steps = row < 0 ? null : slashMenuSteps(visibleLines(), row);
+        if (steps !== null) {
+          lastTapEnd = 0; // not the first half of a double-tap Tab
+          velocity = 0;
+          if (now < menuLockedUntil) return; // still the stale screen
+          menuLockedUntil = now + 1000;
+          try { navigator.vibrate?.(10); } catch { /* unsupported */ }
+          sendInput(slashMenuKeys(steps));
           return;
         }
         lastTapEnd = now;
@@ -1900,6 +1929,7 @@ export function TerminalScreen() {
       searchResultsDisp.dispose();
       searchAddonRef.current = null;
       writeParsedDisp.dispose();
+      menuRedrawDisp.dispose();
       if (suggTimer) clearTimeout(suggTimer);
       container.removeEventListener('touchstart', onTouchStart);
       container.removeEventListener('touchmove', onTouchMove);
