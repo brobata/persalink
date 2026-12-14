@@ -1,6 +1,7 @@
 # Public Remote Access (no VPN) — `term.brobata.com`
 
-**Status:** BUILT 2026-10-28 — brobata.com on Cloudflare, Access app "SpokeRemote" (team `brobata.cloudflareaccess.com`) on term.brobata.com + files.brobata.com, tunnel `persalink-term` under pm2 (`cloudflared-term`), public door on 127.0.0.1:9878. files.brobata.com → File-Share (:4040), owner request; its own password is the second lock.
+**Status:** SHUT DOWN 2026-12-03 (owner back on own hardware, uses Tailscale): pm2 `cloudflared-term` deleted, `publicListener.enabled=false` in ~/.persalink/config.json (block kept: the tailnet code-only login reads `publicListener.totpSecret`; backup config.json.bak-2026-12-03-public-off). Tunnel `persalink-term` deleted from Cloudflare too; to restore: `cloudflared tunnel create`, point ~/.cloudflared/config.yml + the two DNS records at it, recreate the Access app, enabled=true, restart persalink, run the tunnel under pm2.
+**Was:** BUILT 2026-10-28 — brobata.com on Cloudflare, Access app "SpokeRemote" (team `brobata.cloudflareaccess.com`) on term.brobata.com + files.brobata.com, tunnel `persalink-term` under pm2 (`cloudflared-term`), public door on 127.0.0.1:9878. files.brobata.com → File-Share (:4040), owner request; its own password is the second lock.
 
 > Note: `disableFiles` is friction, not a security boundary — an authenticated public session is still a shell and can read any file. The real boundaries are Access + the PersaLink password + short door-bound logins.
 **Origin:** sketch archplan 2026-09-23 ("access PersaLink from my work computer —
