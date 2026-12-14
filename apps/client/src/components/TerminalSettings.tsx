@@ -23,9 +23,9 @@ interface TerminalSettingsProps {
 }
 
 const PHONE_KEYBOARD_CHOICES: Array<{ value: PhoneKeyboard; label: string; hint: string }> = [
-  { value: 'auto', label: 'Auto', hint: 'Works it out: a keyboard phone like the Titan 2 types straight into the terminal, a touch-screen phone gets a typing row with Send.' },
+  { value: 'auto', label: 'Auto', hint: 'Works it out: a keyboard phone like the Titan 2 types straight into the terminal; on a touch-screen phone the keyboard stays down until you tap Keys or the prompt line.' },
   { value: 'keys', label: 'Has keys', hint: 'Type straight into the terminal on the phone\'s own keys. No command line.' },
-  { value: 'touch', label: 'Touch screen', hint: 'A typing row with Send: swipe typing and corrections work, and the words show on the session\'s own prompt as you type.' },
+  { value: 'touch', label: 'Touch screen', hint: 'The keyboard stays down until you tap Keys or the prompt line, so Dictate, Snippets and More work without it.' },
 ];
 
 export function TerminalSettings({ onClose, variant = 'popover' }: TerminalSettingsProps) {

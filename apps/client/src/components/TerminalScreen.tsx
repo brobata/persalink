@@ -17,6 +17,7 @@ import { TerminalSettings } from './TerminalSettings';
 import { SessionIcon } from './ui/ProfileTile';
 import { SnippetSheet } from './SnippetSheet';
 import { useVoiceInput, voiceSupported } from '../lib/voiceInput';
+import { softKeyboardCover } from '../lib/softKeyboard';
 import { saveDims } from '../lib/terminalDims';
 import { createSwipeAutoSpacer } from '../lib/swipeAutoSpace';
 import { uploadFiles } from '../lib/upload';
@@ -167,6 +168,12 @@ function LinkSheet({ links, onClose }: { links: string[]; onClose: () => void })
 // which is the whole thing inputmode="none" exists to prevent.
 const SOFT_KEYBOARD_CODES = new Set(['Enter', 'NumpadEnter', 'Backspace']);
 
+const HW_KEYBOARD_KEY = 'persalink-hw-keyboard';
+/** Share of the screen a soft keyboard covers past which a keypress is not hardware evidence. */
+const SOFT_KB_EVIDENCE_COVER = 0.2;
+/** Share of the screen a full soft keyboard (Gboard) covers: proof of a touch phone. */
+const SOFT_KB_FULL_COVER = 0.3;
+
 /**
  * Whether a keydown came from a real key rather than a soft keyboard's composition.
  *
@@ -272,28 +279,56 @@ export function TerminalScreen() {
   const [detectedHw, setDetectedHw] = useState(() => {
     if (typeof window === 'undefined') return false;
     if (userAgentSuggestsHardwareKeyboard()) return true;
-    try { return localStorage.getItem('persalink-hw-keyboard') === 'true'; } catch { return false; }
+    try { return localStorage.getItem(HW_KEYBOARD_KEY) === 'true'; } catch { return false; }
   });
+  // True when detectedHw rests only on a learned keypress (stored), not on the device model.
+  // Only a learned answer can be unlearned below.
+  const hwLearnedOnlyRef = useRef(detectedHw && !userAgentSuggestsHardwareKeyboard());
   // Client hints resolve a tick after mount. Deliberately NOT written to localStorage: a model
   // match should stay a live answer, so a wrong pattern here can never be baked into a device
   // permanently the way a real keypress legitimately is.
   useEffect(() => {
-    if (detectedHw) return;
     let cancelled = false;
     void modelSuggestsHardwareKeyboard().then((isHardware) => {
-      if (!cancelled && isHardware) setDetectedHw(true);
+      if (cancelled || !isHardware) return;
+      hwLearnedOnlyRef.current = false;
+      setDetectedHw(true);
     });
     return () => { cancelled = true; };
-  }, [detectedHw]);
+  }, []);
   useEffect(() => {
     if (detectedHw) return;
     const onKey = (e: KeyboardEvent) => {
       if (!isPhysicalKeyEvent(e)) return;
+      // A key that arrives while a soft keyboard covers the screen came from that keyboard
+      // (Gboard's cursor arrows, Tab, Esc all carry real codes). A phone with real keys
+      // shows at most a thin suggestion strip.
+      // Unknown cover (just rotated, keyboard maybe up) proves nothing either.
+      const cover = softKeyboardCover();
+      if (cover === null || cover > SOFT_KB_EVIDENCE_COVER) return;
       setDetectedHw(true);
-      try { localStorage.setItem('persalink-hw-keyboard', 'true'); } catch { /* private mode */ }
+      hwLearnedOnlyRef.current = true;
+      try { localStorage.setItem(HW_KEYBOARD_KEY, 'true'); } catch { /* private mode */ }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
+  }, [detectedHw]);
+  // Unlearn: a full soft keyboard on screen means this is a touch phone, whatever was learned
+  // before. Catches a flag copied over from a keyboard phone by Android's restore-from-backup
+  // (Titan → Pixel), and one set by a mistaken keypress. A model match is never unlearned.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv || !detectedHw) return;
+    const check = () => {
+      if (!hwLearnedOnlyRef.current) return;
+      const cover = softKeyboardCover();
+      if (cover === null || cover < SOFT_KB_FULL_COVER) return;
+      hwLearnedOnlyRef.current = false;
+      setDetectedHw(false);
+      try { localStorage.removeItem(HW_KEYBOARD_KEY); } catch { /* private mode */ }
+    };
+    vv.addEventListener('resize', check);
+    return () => vv.removeEventListener('resize', check);
   }, [detectedHw]);
   // Settings → Terminal → "This phone" can overrule detection either way
   // (a Bluetooth keyboard once paired with a Pixel, a keyboard phone the
