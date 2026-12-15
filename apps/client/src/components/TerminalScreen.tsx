@@ -2115,9 +2115,14 @@ export function TerminalScreen() {
 
   const answerShown = !!(prompt && watching && !confirmation);
   const dockItems: DockItem[] = [
+    // Left to right like a messaging app: the occasional actions on the left,
+    // the mic and Send under the right thumb, Send in the bottom-right corner.
     // Sessions live in the header strip; a touch phone raises the keyboard by
     // tapping the prompt line. A keyboard phone keeps Keys for the key row.
+    { id: 'more', icon: <Ellipsis />, label: 'More', onPress: () => setShowMore(true) },
     ...(hwKeyboard ? [{ id: 'keys', icon: <Keyboard />, label: 'Keys', on: keysShown, onPress: toggleKeys, aria: keysShown ? 'Hide the keys' : 'Show the keys' }] : []),
+    { id: 'snippets', icon: <Braces />, label: 'Snippets', onPress: () => setShowSnippets(true) },
+    { id: 'paste', icon: <ClipboardPaste />, label: 'Paste', onPress: () => { void pasteFromClipboard(); } },
     {
       id: 'dictate',
       icon: canDictate ? <Mic /> : <MessageSquare />,
@@ -2137,9 +2142,6 @@ export function TerminalScreen() {
       id: 'send', icon: <CornerDownLeft />, label: 'Send', primary: dictPending && !answerShown && !isEnded,
       aria: 'Send: press Enter', onPress: () => sendInput('\r'),
     },
-    { id: 'paste', icon: <ClipboardPaste />, label: 'Paste', onPress: () => { void pasteFromClipboard(); } },
-    { id: 'snippets', icon: <Braces />, label: 'Snippets', onPress: () => setShowSnippets(true) },
-    { id: 'more', icon: <Ellipsis />, label: 'More', onPress: () => setShowMore(true) },
   ];
   const term = terminalRef.current;
 
