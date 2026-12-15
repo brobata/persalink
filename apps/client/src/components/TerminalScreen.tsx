@@ -21,7 +21,7 @@ import { softKeyboardCover } from '../lib/softKeyboard';
 import { saveDims } from '../lib/terminalDims';
 import { createSwipeAutoSpacer } from '../lib/swipeAutoSpace';
 import { uploadFiles } from '../lib/upload';
-import { orderSessions, waitingSessions } from '../lib/sessionOrder';
+import { orderSessions } from '../lib/sessionOrder';
 import { ExitedTombstone } from './ExitedTombstone';
 import { KeyRow } from './ui/KeyRow';
 import { Sheet } from './ui/Sheet';
@@ -37,7 +37,7 @@ import { ReconnectBanner } from './ui/Reconnect';
 import { sessionTitle, stateKey, stateWord } from '../lib/sessionState';
 import {
   ArrowDown, Braces, Check, ChevronDown, CornerDownLeft, ChevronUp, ClipboardCopy, ClipboardPaste, Copy, Ellipsis, Keyboard, Link,
-  MessageSquare, Mic, Palette, Paperclip, Plus, Rows3, Search, SquarePlus, TextCursor, TextSearch, X,
+  MessageSquare, Mic, Palette, Plus, Search, SquarePlus, TextCursor, TextSearch, X,
 } from 'lucide-react';
 import { PANE_COMMAND_EVENT, PHONE_TERMINAL, type PaneCommandDetail } from '../lib/paneCommands';
 import { answerOptions, isRedirectOption, isTick, NEXT_KEY, promptOnScreen, samePromptState, type ClaudePrompt, type PromptOption } from '../lib/claudePrompt';
@@ -803,7 +803,9 @@ export function TerminalScreen() {
     vv.addEventListener('resize', check);
     return () => vv.removeEventListener('resize', check);
   }, [applySoftKb, persistKeys]);
-  const keysShown = keysOn || kbVisible;
+  // A touch phone has no Keys button: the key row comes and goes with the soft
+  // keyboard (tap the prompt line to raise it). A keyboard phone keeps the toggle.
+  const keysShown = (hwKeyboard && keysOn) || kbVisible;
   const toggleKeys = useCallback(() => {
     const next = !keysShown;
     persistKeys(next);
@@ -2065,17 +2067,14 @@ export function TerminalScreen() {
     else if (r.open()) terminalRef.current?.blur();
   };
   const moreItems: MenuItem[] = [
-    { id: 'message', icon: <MessageSquare />, label: 'Write a message', sub: 'a box with a mic: edit, then send', run: () => openComposer({ listen: false }) },
-    { id: 'upload', icon: <Paperclip />, label: 'Attach a file', sub: title ? `uploads it and types the path into ${title}` : undefined, hidden: filesDisabled, run: () => fileInputRef.current?.click() },
     { id: 'palette', icon: <Search />, label: 'Search everything', run: () => openPalette() },
     { id: 'copy', icon: <ClipboardCopy />, label: 'Copy from Claude', run: () => setClaudeTab('copy') },
-    { id: 'paste', icon: <ClipboardPaste />, label: 'Paste', run: () => { void pasteFromClipboard(); } },
     { id: 'links', icon: <Link />, label: 'Links in this session', run: () => requestLinks() },
     { id: 'textview', icon: <TextCursor />, label: 'Select text', sub: 'hold a word, like a web page', run: openTextView },
     { id: 'find', icon: <TextSearch />, label: 'Find in output', run: () => setShowSearch(true) },
     { id: 'window', icon: <SquarePlus />, label: 'New window', sub: 'in this session', run: () => createWindow() },
     { id: 'tsettings', icon: <Palette />, label: 'Appearance', sub: 'theme, font and size', run: () => setShowStyleSheet(true) },
-    { id: 'shortcuts', icon: <Keyboard />, label: 'Keyboard shortcuts', sub: 'for a phone with keys', run: () => openShortcuts() },
+    { id: 'shortcuts', icon: <Keyboard />, label: 'Keyboard shortcuts', sub: 'for a phone with keys', hidden: !hwKeyboard, run: () => openShortcuts() },
   ];
 
   // A session that ended drops the soft keyboard: there is nothing to type into.
@@ -2115,10 +2114,10 @@ export function TerminalScreen() {
   }
 
   const answerShown = !!(prompt && watching && !confirmation);
-  const waitingElsewhere = waitingSessions(sessions).filter((s) => s.id !== attachedSession?.id).length;
   const dockItems: DockItem[] = [
-    { id: 'sessions', icon: <Rows3 />, label: 'Sessions', badge: waitingElsewhere, onPress: () => setShowSwitcher(true) },
-    { id: 'keys', icon: <Keyboard />, label: 'Keys', on: keysShown, onPress: toggleKeys, aria: keysShown ? 'Hide the keys' : 'Show the keys' },
+    // Sessions live in the header strip; a touch phone raises the keyboard by
+    // tapping the prompt line. A keyboard phone keeps Keys for the key row.
+    ...(hwKeyboard ? [{ id: 'keys', icon: <Keyboard />, label: 'Keys', on: keysShown, onPress: toggleKeys, aria: keysShown ? 'Hide the keys' : 'Show the keys' }] : []),
     {
       id: 'dictate',
       icon: canDictate ? <Mic /> : <MessageSquare />,
@@ -2131,12 +2130,14 @@ export function TerminalScreen() {
       aria: voice.isListening ? 'Stop dictation' : undefined,
       onPress: () => (canDictate ? voice.toggle() : openComposer({ listen: false })),
     },
-    // Enter for dictated words. The mic stays as it is, so the next message
-    // can be spoken straight away.
-    ...(dictPending && !isEnded ? [{
-      id: 'send', icon: <CornerDownLeft />, label: 'Send', primary: !answerShown,
+    // Enter, always in reach: sends dictated words (the accent while they
+    // wait) without raising the keyboard. The mic stays as it is, so the next
+    // message can be spoken straight away.
+    {
+      id: 'send', icon: <CornerDownLeft />, label: 'Send', primary: dictPending && !answerShown && !isEnded,
       aria: 'Send: press Enter', onPress: () => sendInput('\r'),
-    }] : []),
+    },
+    { id: 'paste', icon: <ClipboardPaste />, label: 'Paste', onPress: () => { void pasteFromClipboard(); } },
     { id: 'snippets', icon: <Braces />, label: 'Snippets', onPress: () => setShowSnippets(true) },
     { id: 'more', icon: <Ellipsis />, label: 'More', onPress: () => setShowMore(true) },
   ];
