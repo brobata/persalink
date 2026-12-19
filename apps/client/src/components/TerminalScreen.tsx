@@ -35,6 +35,7 @@ import { readout } from '../lib/readout';
 import { slashMenuKeys, slashMenuSteps } from '../lib/slashMenu';
 import { ReconnectBanner } from './ui/Reconnect';
 import { sessionTitle, stateKey, stateWord } from '../lib/sessionState';
+import { ACCEPT_KEY, suggestedReply } from '../lib/suggestedReply';
 import {
   ArrowDown, Braces, Check, ChevronDown, CornerDownLeft, ChevronUp, ClipboardCopy, ClipboardPaste, Copy, Ellipsis, Keyboard, Link,
   MessageSquare, Mic, Palette, Plus, Search, SquarePlus, TextCursor, TextSearch, X,
@@ -663,8 +664,11 @@ export function TerminalScreen() {
   const [prompt, setPrompt] = useState<ClaudePrompt | null>(null);
   const watchPromptRef = useRef(false);
   const promptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The reply Claude has drafted in its empty prompt (lib/suggestedReply).
+  const [draft, setDraft] = useState<string | null>(null);
   const readPrompt = useCallback(() => {
     const t = terminalRef.current;
+    setDraft(t ? suggestedReply(t) : null);
     const next = t && watchPromptRef.current ? promptOnScreen(t) : null;
     setPrompt((cur) => (cur && next && samePromptState(cur, next) ? cur : next));
   }, []);
@@ -698,7 +702,7 @@ export function TerminalScreen() {
   }, [voice.error]);
   // Switching sessions stops the mic, so words never land in the wrong one.
   const { stop: stopVoice } = voice;
-  useEffect(() => { stopVoice(); setDictPending(false); }, [attachedSession?.id, stopVoice]);
+  useEffect(() => { stopVoice(); setDictPending(false); setDraft(null); }, [attachedSession?.id, stopVoice]);
   const recentLines = useCallback((n: number): string[] => {
     const t = terminalRef.current;
     if (!t) return [];
@@ -1523,7 +1527,7 @@ export function TerminalScreen() {
     const writeParsedDisp = term.onWriteParsed(() => {
       if (suggTimer) clearTimeout(suggTimer);
       suggTimer = setTimeout(updateSuggestions, 120);
-      if (watchPromptRef.current) schedulePromptRef.current();
+      schedulePromptRef.current();
     });
 
     // ------------------------------------------------------------------
@@ -2346,6 +2350,20 @@ export function TerminalScreen() {
           onReply={openReply}
           onOpenQuestion={() => setClaudeTab('answer')}
         />
+      )}
+
+      {/* Claude's drafted reply: a tap types it in, then Send is the accent. */}
+      {draft && !answerShown && !isEnded && online && (
+        <button
+          type="button"
+          className="pl-ghostbar"
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => { sendInput(ACCEPT_KEY); setDraft(null); setDictPending(true); }}
+          aria-label={`Type the suggested reply: ${draft}`}
+        >
+          <span className="tx">{draft}</span>
+          <span className="use">Use</span>
+        </button>
       )}
 
       {/* The key row: the keys a soft keyboard lacks, with the shell's

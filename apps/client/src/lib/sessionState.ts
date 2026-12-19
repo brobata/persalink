@@ -1,9 +1,11 @@
 /**
  * @file Session state vocabulary
  * @description One word, one glyph and one group per session state, used by
- *   every surface (rows, headers, pills, panes). States: waiting, error,
- *   working, done (idle with unseen output), idle, exited, disconnected.
- *   Groups, always in this order: Needs you, Working, Quiet, Ended. Counts
+ *   every surface (rows, headers, pills, panes). States: waiting (blocked on
+ *   your answer), error, asked (finished, and its last message wants something
+ *   from you), done (finished, not opened since), working, idle (you have
+ *   seen it), exited, disconnected. Groups, always in this order: Needs you,
+ *   Done, Working, Idle, Ended. Counts
  *   and sentences ("2 agents need you") are computed from the list, never
  *   typed. Ordering itself lives in lib/sessionOrder.ts.
  */
@@ -11,11 +13,12 @@
 import type { SessionInfo } from '@persalink/shared/protocol';
 import { attentionKey, waitAge } from './sessionOrder.ts';
 
-export type StateKey = 'waiting' | 'error' | 'working' | 'done' | 'idle' | 'exited' | 'disconnected';
+export type StateKey = 'waiting' | 'error' | 'asked' | 'working' | 'done' | 'idle' | 'exited' | 'disconnected';
 
 export const STATE_LABEL: Record<StateKey, string> = {
   waiting: 'Waiting',
   error: 'Error',
+  asked: 'Asked you',
   working: 'Working',
   done: 'Done',
   idle: 'Idle',
@@ -32,12 +35,13 @@ export function stateKey(s: SessionInfo, opts: { exited?: boolean; offline?: boo
   return k === 'quiet' ? 'idle' : k;
 }
 
-export type GroupId = 'needs' | 'working' | 'quiet' | 'ended';
+export type GroupId = 'needs' | 'done' | 'working' | 'quiet' | 'ended';
 
 export const GROUPS: ReadonlyArray<{ id: GroupId; label: string; keys: readonly StateKey[] }> = [
-  { id: 'needs', label: 'Needs you', keys: ['waiting', 'error'] },
+  { id: 'needs', label: 'Needs you', keys: ['waiting', 'error', 'asked'] },
+  { id: 'done', label: 'Done', keys: ['done'] },
   { id: 'working', label: 'Working', keys: ['working'] },
-  { id: 'quiet', label: 'Quiet', keys: ['done', 'idle'] },
+  { id: 'quiet', label: 'Idle', keys: ['idle'] },
   { id: 'ended', label: 'Ended', keys: ['disconnected', 'exited'] },
 ];
 
@@ -51,10 +55,12 @@ export function sessionTitle(s: SessionInfo): string {
   return s.name || s.profileName || s.id;
 }
 
-/** "Waiting 4m", "Working", "Done 28m", "Idle 2h 5m", "Error", "Ended". */
+/** "Waiting 4m", "Asked you 9m", "Working", "Job running", "Done 28m", "Idle 2h 5m", "Error", "Ended". */
 export function stateWord(s: SessionInfo, k: StateKey = stateKey(s), now = Date.now()): string {
   switch (k) {
     case 'waiting': return `Waiting ${waitAge(s, now)}`;
+    case 'asked': return `Asked you ${waitAge(s, now)}`;
+    case 'working': return s.background ? 'Job running' : 'Working';
     case 'done': return `Done ${waitAge(s, now)}`;
     case 'idle': return `Idle ${waitAge(s, now)}`;
     case 'disconnected': return 'Offline · retrying';
@@ -74,17 +80,12 @@ export interface SessionGroup<T extends SessionInfo> {
   items: T[];
 }
 
-/** Sessions in attention order, split into the four named groups (empty
- *  groups included, so callers decide whether to draw them). Within Quiet,
- *  done (new output) comes before idle. */
+/** Sessions in attention order, split into the named groups (empty
+ *  groups included, so callers decide whether to draw them). */
 export function groupSessions<T extends SessionInfo>(ordered: readonly T[]): SessionGroup<T>[] {
-  return GROUPS.map((g) => {
-    const items = ordered.filter((s) => groupOf(stateKey(s)) === g.id);
-    if (g.id === 'quiet') {
-      items.sort((a, b) => (stateKey(a) === 'done' ? 0 : 1) - (stateKey(b) === 'done' ? 0 : 1));
-    }
-    return { id: g.id, label: g.label, items };
-  });
+  return GROUPS.map((g) => ({
+    id: g.id, label: g.label, items: ordered.filter((s) => groupOf(stateKey(s)) === g.id),
+  }));
 }
 
 export interface StateCounts { waiting: number; working: number; quiet: number; ended: number; live: number }
@@ -95,7 +96,7 @@ export function countStates(list: readonly SessionInfo[]): StateCounts {
     const g = groupOf(stateKey(s));
     if (g === 'needs') c.waiting++;
     else if (g === 'working') c.working++;
-    else if (g === 'quiet') c.quiet++;
+    else if (g === 'done' || g === 'quiet') c.quiet++;
     else c.ended++;
   }
   return c;

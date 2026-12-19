@@ -3,11 +3,27 @@
  * @description Heuristic classifier that turns a tmux pane's visible content
  *   into a coarse attention state: working / idle / waiting / error. Drives the
  *   session-list badges and the agent notifications. Tuned for the Claude Code
- *   TUI (the dominant workload) with generic shell fallbacks; intentionally
+ *   TUI with generic shell fallbacks, and used only when Claude Code does not
+ *   report its own state (claudeStatus.ts): shells, other tools; intentionally
  *   conservative on `error` to avoid false-positive notifications.
  */
 
 export type Attention = 'working' | 'idle' | 'waiting' | 'error';
+
+/** The last visible line with words in it: TUI borders and blanks skipped. */
+export function contentLine(pane: string): string {
+  const line = pane.split('\n').reverse().map((l) => l.trim()).find((l) => /[a-zA-Z0-9]/.test(l));
+  return (line ?? '').slice(0, 120);
+}
+
+/** The question a numbered prompt asks: the line above its first option. */
+export function questionOnScreen(pane: string): string | null {
+  const lines = pane.split('\n').map((l) => l.replace(/[│┃|╭╮╰╯─━╌]+/g, ' ').trim());
+  let i = lines.length - 1;
+  while (i >= 0 && !/^[❯›>]?\s*1\.\s/.test(lines[i])) i--;
+  for (i--; i >= 0; i--) if (/[a-zA-Z0-9]/.test(lines[i])) return lines[i].slice(0, 160);
+  return null;
+}
 
 /**
  * Classify the visible pane text. `idleSeconds` is tmux's time-since-last-
@@ -29,7 +45,7 @@ export function classifyPane(raw: string, idleSeconds: number): Attention {
     /\[y\/n\]|\(y\/n\)|\[yes\/no\]|\(yes\/no\)/i.test(lower) ||
     /press (enter|any key) to (continue|proceed)/i.test(lower) ||
     // Claude's question form (AskUserQuestion) footer.
-    /enter to select\b.*\besc to cancel/i.test(lower)
+    /enter to (select|confirm)\b.*\besc to cancel/i.test(lower)
   ) {
     return 'waiting';
   }

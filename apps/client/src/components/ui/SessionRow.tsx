@@ -1,18 +1,20 @@
 /**
  * @file SessionRow
  * @description The one session row, for every list (phone switcher, home,
- *   desktop sidebar, pane picker). One line: state glyph, name, a server chip
- *   only when the session is not on the main box, "Here" for the session on
- *   screen, and an age. A second line (the waiting question or what it is
- *   doing) appears only when asked for: `detail="selected"` (the default)
- *   shows it on the selected row; `detail="auto"` shows it for Needs you and
- *   Working rows. Amber appears once per waiting agent: the glyph. Paths,
+ *   desktop sidebar, pane picker). One line: name, a server chip only when the
+ *   session is not on the main box, "Here" for the session on screen, and at
+ *   the right edge its state: glyph and word ("Working", "Done 4m"); the
+ *   narrow desktop row keeps glyph and age. A second line (the question, or
+ *   what it last said) appears only when asked for: `detail="selected"` (the
+ *   default) shows it on the selected row; `detail="auto"` shows it wherever
+ *   there is something for you to read. Paths,
  *   profile names and the full preview live in the tooltip.
  */
 
 import type { ReactNode } from 'react';
 import type { SessionInfo } from '@persalink/shared/protocol';
 import { SessionIcon } from './ProfileTile';
+import { StateGlyph } from './StateGlyph';
 import { useLongPress } from '../../lib/useLongPress';
 import { groupOf, previewLine, rowAge, sessionTitle, stateKey, stateWord, type StateKey } from '../../lib/sessionState';
 
@@ -48,9 +50,9 @@ export function SessionRow({
   const g = groupOf(k);
   const age = rowAge(session, k);
   const showDetail = detail === 'never' ? false
-    : detail === 'auto' ? (g === 'needs' || g === 'working' || k === 'done')
+    : detail === 'auto' ? (g === 'needs' || g === 'done' || (!!session.background && !!session.unseen) || (g === 'quiet' && !!session.ask))
     : !!selected;
-  const sub = showDetail ? (k === 'done' ? `New output · ${previewLine(session, k)}` : previewLine(session, k)) : '';
+  const sub = showDetail ? (k === 'idle' && session.ask ? `Asked: ${session.ask}` : previewLine(session, k)) : '';
   const touch = density === 'touch';
   const name = sessionTitle(session);
   const tip = [name, session.profileName && session.profileName !== name ? session.profileName : '', server ?? '', stateWord(session, k), hint ?? '']
@@ -80,9 +82,14 @@ export function SessionRow({
           )}
           {current && touch && <span className="shrink-0 text-micro font-medium text-accent-hi">Here</span>}
         </span>
-        <span className="text-micro font-mono tnum text-fg-3 whitespace-nowrap">{age}</span>
+        <span className={`inline-flex items-center gap-1.5 text-micro tnum whitespace-nowrap ${
+          k === 'error' ? 'text-danger' : g === 'needs' ? 'text-st-waiting' : k === 'working' ? 'text-accent-hi' : k === 'done' ? 'text-fg-1' : 'text-fg-3'
+        }`}>
+          <StateGlyph state={k} size={10} label={touch ? undefined : stateWord(session, k)} />
+          {touch ? stateWord(session, k) : age}
+        </span>
         {sub && (
-          <span className={`col-start-1 col-end-3 truncate font-sans ${touch ? 'text-[12.5px] leading-[17px]' : 'text-meta'} ${
+          <span className={`col-start-1 col-end-3 font-sans ${touch ? `text-[12.5px] leading-[17px] ${g === 'needs' ? 'line-clamp-2' : 'truncate'}` : 'text-meta truncate'} ${
             g === 'needs' ? 'text-fg-2' : 'text-fg-3'
           }`}>
             {sub}

@@ -25,6 +25,7 @@ import { peekKey } from '../../lib/inlineAnswer';
 import { cancelHeld, holdAnswer, useHeldAnswer } from '../../lib/heldAnswers';
 import { sendInlineAnswer, useWaitingPrompt } from '../../lib/useInlineAnswer';
 import { waitAge } from '../../lib/sessionOrder';
+import { useAppStore } from '../../stores/appStore';
 import { previewLine, sessionTitle, stateKey, stateWord } from '../../lib/sessionState';
 
 const GRACE_MS = 3000;
@@ -79,6 +80,10 @@ export function WaitCard({ session: s, variant, accent, onOpen, onReply, onSent,
 
   const commit = useCallback(async (o: PromptOption) => {
     if (!prompt) return;
+    // `key` is from the tap: if the agent asks about another call by now, the
+    // answer is not for it, even when both say "Do you want to proceed?".
+    const now = useAppStore.getState().sessions.find((x) => x.id === s.id);
+    if (!now || peekKey(now) !== key) { onNotSent?.(s, 'changed'); return; }
     setBusy(true);
     const r = await sendInlineAnswer(s.id, prompt, o);
     // Report first: a sent answer moves the agent out of Needs you, so this
@@ -107,7 +112,9 @@ export function WaitCard({ session: s, variant, accent, onOpen, onReply, onSent,
   const undo = () => cancelHeld(s.id);
 
   const showSent = !!sent && (sent.key === key || Date.now() - sent.at < SENT_HOLD_MS);
-  const question = prompt?.question || previewLine(s, k) || (k === 'error' ? 'Stopped on an error' : 'Waiting for you');
+  // "Do you want to proceed?" says nothing on a card; the preview names the call.
+  const generic = !prompt?.question || /^do you want to /i.test(prompt.question);
+  const question = (generic && previewLine(s, k)) || prompt?.question || (k === 'error' ? 'Stopped on an error' : 'Waiting for you');
   const title = sessionTitle(s);
   const age = k === 'error' ? 'Error' : waitAge(s);
 

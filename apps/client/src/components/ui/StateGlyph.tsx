@@ -18,6 +18,7 @@ const C: Record<StateKey, string> = {
   done: 'var(--color-st-idle)',
   idle: 'var(--color-st-idle)',
   error: 'var(--color-st-error)',
+  asked: 'var(--color-st-waiting)',
   exited: 'var(--color-st-exited)',
   disconnected: 'var(--color-st-disconnected)',
 };
@@ -37,6 +38,7 @@ export function StateGlyph({ state, size = 12, live = false, breathe = false, la
   let body: ReactNode;
   switch (state) {
     case 'waiting':
+    case 'asked':
       body = (
         <>
           <circle className="g-ring" cx="8" cy="8" r="6.5" fill="none" stroke={c} strokeWidth="1.5" />

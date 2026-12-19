@@ -211,8 +211,8 @@ export function HomeScreen() {
   const headline = needs.length === 1 ? `${sessionTitle(first)} needs you` : needsSentence(needs.length);
   const lead = first
     ? <><b>{sessionTitle(first)}</b> has waited longest, <span className="tnum">{waitAge(first)}</span>{c.working ? ` · ${c.working} working` : ''}</>
-    : c.working ? `${c.working} working · the rest is quiet`
-    : sessions.length ? 'Everything is quiet.'
+    : c.working ? `${c.working} working · nothing needs you`
+    : sessions.length ? 'Every agent is idle.'
     : 'Nothing is running. Start something from a profile.';
 
   let line2;

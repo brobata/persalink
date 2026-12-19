@@ -16,14 +16,15 @@ const s = (id: string, attention: S['attention'], activityAt: number, unseen = f
 
 const quiet = s('quiet', 'idle', 900);
 const done = s('done', 'idle', 800, true);
+const asked: S = { ...s('asked', 'idle', 50, true), ask: 'Say go.' };
 const working = s('working', 'working', 700);
 const error = s('error', 'error', 600);
 const waitNew = s('waitNew', 'waiting', 500);
 const waitOld = s('waitOld', 'waiting', 100);
 
-test('sorts waiting, error, working, done-unseen, quiet; longest wait first', () => {
-  const ids = orderSessions([quiet, done, working, waitNew, error, waitOld]).map((x) => x.id);
-  assert.deepEqual(ids, ['waitOld', 'waitNew', 'error', 'working', 'done', 'quiet']);
+test('sorts waiting, error, asked, done-unseen, working, quiet; longest wait first', () => {
+  const ids = orderSessions([quiet, done, working, asked, waitNew, error, waitOld]).map((x) => x.id);
+  assert.deepEqual(ids, ['waitOld', 'waitNew', 'error', 'asked', 'done', 'working', 'quiet']);
 });
 
 test('outside "needs you" the newest activity comes first', () => {

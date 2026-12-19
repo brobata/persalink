@@ -103,7 +103,7 @@ export function DesktopHome() {
 
   const lead = first
     ? `${sessionTitle(first)} has waited longest, ${waitAge(first)}`
-    : sessions.length ? 'Every agent is working or quiet' : 'No sessions yet. Start one from a profile below.';
+    : sessions.length ? 'Every agent is working or idle' : 'No sessions yet. Start one from a profile below.';
   const tail = c.working ? ` · ${c.working} working` : '';
 
   return (

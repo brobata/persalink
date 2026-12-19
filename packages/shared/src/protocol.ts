@@ -103,6 +103,8 @@ export const TmuxWindowInfoSchema = z.object({
   name: z.string(),
   active: z.boolean(),
   paneCount: z.number().int().min(1),
+  /** Epoch seconds of its last output (counted even when nobody is attached). */
+  activityAt: z.number().optional(),
 });
 
 export const SessionInfoSchema = z.object({
@@ -116,17 +118,22 @@ export const SessionInfoSchema = z.object({
   createdAt: z.number(),
   attached: z.boolean(),
   idleSeconds: z.number().optional(),
-  /** Epoch seconds of the session's last tmux activity (output/input). */
+  /** Epoch seconds when the session entered its state; for a plain shell, its
+   *  last output. */
   activityAt: z.number().optional(),
-  /** New output since you last viewed this session (badge on the list). */
+  /** It stopped (or, for a shell, printed) since you last viewed it. */
   unseen: z.boolean().optional(),
   /** Coarse attention state derived from pane content — drives badges +
    *  notifications. 'working' = busy; 'idle' = at a ready prompt; 'waiting' =
    *  blocked on a permission/approval prompt; 'error' = recent error output. */
   attention: z.enum(['working', 'idle', 'waiting', 'error']).optional(),
-  /** Last non-empty line of visible pane output — lets session lists show
-   *  what's happening without attaching. */
+  /** One line for the lists: the question, the ask, what the agent last said,
+   *  or a shell's last visible line. */
   preview: z.string().optional(),
+  /** Finished, and its last message asks you for something: that sentence. */
+  ask: z.string().optional(),
+  /** The agent is at its prompt while a job it started still runs. */
+  background: z.boolean().optional(),
 });
 
 export const HealthStatusSchema = z.object({

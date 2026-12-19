@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import {
   captureCommand, confirmOption, isAnswerableSession, peekKey, promptFromCapture, samePrompt, sendKeyCommand,
 } from '../src/lib/inlineAnswer.ts';
-import { createAnsweredBook, ANSWERED_WORKING_MS } from '../src/lib/answered.ts';
+import { createAnsweredBook, ANSWERED_HOLD_MS } from '../src/lib/answered.ts';
 import type { SessionInfo } from '@persalink/shared/protocol';
 
 const SCREEN = [
@@ -82,19 +82,23 @@ test('answered: patched until the server snapshot changes, then the server wins'
   const a = sess('pl-a');
   const b = sess('pl-b');
   book.mark(a, 'Yes', 1_000_000);
-  let out = book.apply([a, b], 1_000_500);
+  const out = book.apply([a, b], 1_000_500);
   assert.equal(out[0].attention, 'working');
   assert.equal(out[0].preview, 'Answered: Yes');
   assert.equal(out[1], b, 'other sessions untouched');
   // Re-applying an already patched list keeps the patch (the store re-applies after a mark).
   assert.equal(book.apply(out, 1_000_600)[0].attention, 'working');
-  // Same stale snapshot after a minute: idle, not waiting.
-  out = book.apply([sess('pl-a')], 1_000_000 + ANSWERED_WORKING_MS + 1);
-  assert.equal(out[0].attention, 'idle');
   // The server saw something new: its word stands, and the entry is gone.
   const fresh = sess('pl-a', { activityAt: 200, preview: 'Do you want to run git push?' });
-  assert.equal(book.apply([fresh])[0], fresh);
+  assert.equal(book.apply([fresh], 1_000_700)[0], fresh);
   assert.equal(book.apply([sess('pl-a')])[0].attention, 'waiting', 'forgotten after the server caught up');
+});
+
+test('answered: an answer that did not land brings the question back', () => {
+  const book = createAnsweredBook();
+  book.mark(sess('pl-a'), 'Yes', 1_000_000);
+  assert.equal(book.apply([sess('pl-a')], 1_000_000 + ANSWERED_HOLD_MS - 1)[0].attention, 'working');
+  assert.equal(book.apply([sess('pl-a')], 1_000_000 + ANSWERED_HOLD_MS)[0].attention, 'waiting');
 });
 
 test('answered: a session that is gone is forgotten', () => {

@@ -3,7 +3,8 @@
  * @description One ordering rule for every session list (sidebar, home,
  *   switcher, pane picker) and the two "where do I go" rules built on it:
  *   opensFirst() for a cold open and nextWaiting() for the next-waiting
- *   action. Order: waiting, error, working, done-unseen, quiet, exited.
+ *   action. Order: waiting, error, asked (finished, unopened, and its last
+ *   message wants something from you), done-unseen, working, quiet, exited.
  *   Inside "needs you" the session that has waited longest comes first, so
  *   every list and every next-waiting control agree; the rest are newest
  *   first. activeOrder() is the calmer order of the one Active list: needs
@@ -16,10 +17,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionInfo } from '@persalink/shared/protocol';
 
-export type AttentionKey = 'waiting' | 'error' | 'working' | 'done' | 'quiet' | 'exited';
+export type AttentionKey = 'waiting' | 'error' | 'asked' | 'done' | 'working' | 'quiet' | 'exited';
 
 const RANK: Record<AttentionKey, number> = {
-  waiting: 0, error: 1, working: 2, done: 3, quiet: 4, exited: 5,
+  waiting: 0, error: 1, asked: 2, done: 3, working: 4, quiet: 5, exited: 6,
 };
 
 /** Live sessions never carry 'exited' (the server drops them from the list);
@@ -30,25 +31,26 @@ export function attentionKey(s: SessionInfo, exited = false): AttentionKey {
     case 'waiting': return 'waiting';
     case 'error': return 'error';
     case 'working': return 'working';
-    default: return s.unseen ? 'done' : 'quiet';
+    default: return !s.unseen ? 'quiet' : s.ask ? 'asked' : 'done';
   }
 }
 
-/** True for the states that want the user: waiting for input, or an error. */
+/** True for the states that want the user: blocked on an answer, stopped on
+ *  an error, or finished with a request you have not opened yet. */
 export function needsYou(s: SessionInfo): boolean {
   const k = attentionKey(s);
-  return k === 'waiting' || k === 'error';
+  return k === 'waiting' || k === 'error' || k === 'asked';
 }
 
-// activityAt is the last tmux activity in epoch seconds. For a session that is
-// waiting, that is about when it started waiting, so ascending = longest wait.
+// activityAt is when the session entered its state, in epoch seconds, so for a
+// waiting one ascending = longest wait.
 const activity = (s: SessionInfo) => s.activityAt ?? s.createdAt / 1000;
 
 function compare(a: SessionInfo, b: SessionInfo): number {
   const ka = attentionKey(a);
   const kb = attentionKey(b);
   if (ka !== kb) return RANK[ka] - RANK[kb];
-  if (ka === 'waiting' || ka === 'error') return activity(a) - activity(b) || a.id.localeCompare(b.id);
+  if (ka === 'waiting' || ka === 'error' || ka === 'asked') return activity(a) - activity(b) || a.id.localeCompare(b.id);
   return activity(b) - activity(a) || a.id.localeCompare(b.id);
 }
 
@@ -122,17 +124,25 @@ export function useActiveOrder<T extends SessionInfo>(sessions: readonly T[]): T
   return useHeldOrder(sessions, activeOrder);
 }
 
-function useHeldOrder<T extends SessionInfo>(sessions: readonly T[], order: (list: readonly T[]) => T[]): T[] {
-  const live = useMemo(() => order(sessions), [sessions, order]);
+/**
+ * `live`, or while a pointer is down (and for a moment after) the value it had
+ * when the press began. For lists whose rows also change section.
+ */
+export function useHeldWhilePressed<V>(live: V): V {
+  const held = usePressSnapshot(live);
+  return held ? held.value : live;
+}
+
+function usePressSnapshot<V>(live: V): { value: V } | null {
   const latest = useRef(live);
   latest.current = live;
-  const [held, setHeld] = useState<string[] | null>(null);
+  const [held, setHeld] = useState<{ value: V } | null>(null);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const down = () => {
       if (timer) { clearTimeout(timer); timer = null; }
-      setHeld((h) => h ?? latest.current.map((s) => s.id));
+      setHeld((h) => h ?? { value: latest.current });
     };
     const up = () => {
       if (timer) clearTimeout(timer);
@@ -149,16 +159,22 @@ function useHeldOrder<T extends SessionInfo>(sessions: readonly T[], order: (lis
     };
   }, []);
 
+  return held;
+}
+
+function useHeldOrder<T extends SessionInfo>(sessions: readonly T[], order: (list: readonly T[]) => T[]): T[] {
+  const live = useMemo(() => order(sessions), [sessions, order]);
+  const held = usePressSnapshot(live);
   return useMemo(() => {
     if (!held) return live;
-    const pos = new Map(held.map((id, i) => [id, i] as const));
+    const pos = new Map(held.value.map((s, i) => [s.id, i] as const));
     const fresh = live.filter((s) => !pos.has(s.id));
     const kept = sessions.filter((s) => pos.has(s.id)).sort((a, b) => pos.get(a.id)! - pos.get(b.id)!);
     return [...fresh, ...kept];
   }, [held, live, sessions]);
 }
 
-/** Short wait age from a session's last activity: "now", "4m", "1h 5m", "2d". */
+/** Short age of a session's state: "now", "4m", "1h 5m", "2d". */
 export function waitAge(s: SessionInfo, now = Date.now()): string {
   const sec = Math.max(0, Math.round(now / 1000 - activity(s)));
   if (sec < 45) return 'now';

@@ -35,15 +35,24 @@ test('state words and row ages', () => {
   assert.equal(rowAge(s('a', 'waiting', 240), undefined, NOW), '4m');
 });
 
-test('groups keep their fixed order and put done before idle in Quiet', () => {
-  const list = [s('idle', 'idle', 10), s('done', 'idle', 900, true), s('w', 'working', 5), s('wait', 'waiting', 60), s('err', 'error', 30)];
+test('groups keep their fixed order: needs you, done, working, idle, ended', () => {
+  const list = [s('idle', 'idle', 10), s('done', 'idle', 900, true), s('w', 'working', 5), s('wait', 'waiting', 60), s('err', 'error', 30), { ...s('ask', 'idle', 20, true), ask: 'Say go.' }];
   const g = groupSessions(list);
-  assert.deepEqual(g.map((x) => x.id), ['needs', 'working', 'quiet', 'ended']);
-  assert.deepEqual(g[0].items.map((x) => x.id), ['wait', 'err']);
-  assert.deepEqual(g[2].items.map((x) => x.id), ['done', 'idle']);
-  assert.equal(g[3].items.length, 0);
+  assert.deepEqual(g.map((x) => x.id), ['needs', 'done', 'working', 'quiet', 'ended']);
+  assert.deepEqual(g[0].items.map((x) => x.id), ['wait', 'err', 'ask']);
+  assert.deepEqual(g.slice(1).map((x) => x.items.map((y) => y.id)), [['done'], ['w'], ['idle'], []]);
   const c = countStates(list);
-  assert.deepEqual([c.waiting, c.working, c.quiet, c.ended, c.live], [2, 1, 2, 0, 5]);
+  assert.deepEqual([c.waiting, c.working, c.quiet, c.ended, c.live], [3, 1, 2, 0, 6]);
+});
+
+test('a finished agent that asked for something needs you until you open it', () => {
+  const asked = { ...s('a', 'idle', 240, true), ask: 'Say go.' };
+  assert.equal(stateKey(asked), 'asked');
+  assert.equal(stateWord(asked, undefined, NOW), 'Asked you 4m');
+  assert.equal(stateKey({ ...asked, unseen: false }), 'idle');
+  // Still blocked on a prompt: opening it changes nothing.
+  assert.equal(stateKey(s('b', 'waiting', 0, false)), 'waiting');
+  assert.equal(stateWord({ ...s('c', 'working', 9), background: true }, undefined, NOW), 'Job running');
 });
 
 test('needs sentence is computed, singular and plural', () => {

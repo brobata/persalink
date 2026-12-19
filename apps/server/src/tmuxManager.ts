@@ -92,7 +92,7 @@ function parseSessionLine(line: string): { name: string; windows: number; create
     name: parts[0],
     windows: parseInt(parts[1], 10) || 1,
     created: parseInt(parts[2], 10) || 0,
-    attached: parts[3] === '1',
+    attached: parseInt(parts[3], 10) > 0,
     activity: parseInt(parts[4], 10) || 0,
   };
 }
@@ -106,6 +106,7 @@ function parseWindowLine(line: string): TmuxWindowInfo | null {
     name: parts[1],
     active: parts[2] === '1',
     paneCount: parseInt(parts[3], 10) || 1,
+    activityAt: parseInt(parts[4], 10) || undefined,
   };
 }
 
@@ -216,7 +217,7 @@ export class TmuxManager {
   async listWindows(sessionName: string): Promise<TmuxWindowInfo[]> {
     try {
       const raw = await tmux('list-windows', '-t', sessionName, '-F',
-        '#{window_index}|#{window_name}|#{window_active}|#{window_panes}');
+        '#{window_index}|#{window_name}|#{window_active}|#{window_panes}|#{window_activity}');
       if (!raw) return [];
 
       const windows: TmuxWindowInfo[] = [];

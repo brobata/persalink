@@ -21,7 +21,9 @@ import { verifyCode, isUsedCode } from '../totp';
 import { RateLimiter } from '../rateLimiter';
 import { audit } from '../auditLog';
 import type { ClientMessage, ServerMessage, SessionInfo } from '@persalink/shared/protocol';
-import { classifyPane, type Attention } from '../attention';
+import { classifyPane, contentLine, questionOnScreen, type Attention } from '../attention';
+import { describePending, readClaudeStatuses, TranscriptReader, type ClaudeStatus } from '../claudeStatus';
+import { findAsk, headline } from '../finalMessage';
 import { PushManager } from '../pushManager';
 import { PROTOCOL_VERSION, parseClientMessage } from '@persalink/shared/protocol';
 import { extractLinks } from '@persalink/shared/links';
@@ -133,18 +135,28 @@ let rateLimiter: RateLimiter;
 let pushManager: PushManager;
 const clients: Map<string, ConnectedClient> = new Map();
 
-// Per-session "last viewed" epoch seconds — a session shows an unseen badge
-// when its tmux activity is newer than this and it isn't currently attached.
+// Per-session "last viewed" epoch seconds: a finished session counts as unseen
+// when it stopped after this and nobody has it open.
 const lastSeen = new Map<string, number>();
-// Latest attention state per session, refreshed by the monitor loop and folded
-// into every sessions.list so badges/notifications stay consistent.
-const attentionCache = new Map<string, Attention>();
-// Last non-empty visible-pane line per session, refreshed by the same monitor
-// captures that feed attention — zero extra tmux calls.
-const previewCache = new Map<string, string>();
-// Tmux activity epoch we last classified a session at — lets the monitor skip
-// re-capturing panes that haven't changed (every state change bumps activity).
-const lastClassifiedActivity = new Map<string, number>();
+
+/** What the monitor last found out about a session. */
+interface SessionStatus {
+  attention: Attention;
+  /** Epoch seconds when it entered this state (shells: its last output). */
+  since: number;
+  /** One line: the question, what it asked for, or what it last said. */
+  preview: string;
+  /** Finished, and its last message asks the user for something. */
+  ask?: string;
+  /** Claude is at its prompt while a job it started still runs. */
+  background?: boolean;
+}
+// Refreshed by the monitor loop and folded into every sessions.list, so badges
+// and notifications stay consistent.
+const statusCache = new Map<string, SessionStatus>();
+const transcripts = new TranscriptReader();
+// Output time a screen was last read at, so quiet panes are not captured again.
+const lastReadOutput = new Map<string, number>();
 
 let linkBridge: LinkBridge | null = null;
 /** Non-null when the public door is enabled (see resolvePublicListener). */
@@ -353,14 +365,25 @@ function markSeen(sessionId: string): void {
   lastSeen.set(sessionId, Math.floor(Date.now() / 1000));
 }
 
-/** Fold server-tracked unseen + attention state into the raw tmux session list. */
+/** Fold the monitor's findings into the raw tmux session list. */
 function enrichSessions(sessions: SessionInfo[]): SessionInfo[] {
-  return sessions.map((s) => ({
-    ...s,
-    unseen: !s.attached && (s.activityAt ?? 0) > (lastSeen.get(s.id) ?? 0),
-    attention: attentionCache.get(s.id),
-    preview: previewCache.get(s.id),
-  }));
+  return sessions.map((s) => {
+    const st = statusCache.get(s.id);
+    if (!st) return { ...s, unseen: false };
+    // tmux stops counting a session's activity once nobody has it open, so
+    // that clock doubles as "last viewed" across a server restart.
+    const seen = Math.max(lastSeen.get(s.id) ?? 0, s.activityAt ?? 0);
+    return {
+      ...s,
+      unseen: !s.attached && st.since > seen,
+      attention: st.attention,
+      preview: st.preview,
+      ask: st.ask,
+      background: st.background,
+      activityAt: st.since,
+      idleSeconds: Math.max(0, Math.floor(Date.now() / 1000) - st.since),
+    };
+  });
 }
 
 const MAX_BUFFERED_AMOUNT = 4 * 1024 * 1024;
@@ -1553,6 +1576,12 @@ function startWatchdog(): void {
 const FINISHED_SETTLE_MS = 12_000;
 const pendingFinished = new Map<string, ReturnType<typeof setTimeout>>();
 
+/** The state notifications go by: a turn that ended is finished, even while a
+ *  job it started (a dev server, a long build) keeps the row at work. */
+function turnState(st: SessionStatus | undefined): Attention | undefined {
+  return st?.background && st.attention === 'working' ? 'idle' : st?.attention;
+}
+
 function onAttentionTransition(session: SessionInfo, prev: Attention, next: Attention): void {
   // Any state change invalidates a not-yet-sent "finished" for this session.
   const pending = pendingFinished.get(session.id);
@@ -1572,23 +1601,74 @@ function onAttentionTransition(session: SessionInfo, prev: Attention, next: Atte
     error: { title: `❌ ${name}`, body: 'Hit an error.' },
   };
   const c = copy[event];
-  const deliver = () => pushManager
+  const deliver = () => {
+    // Read when it goes out: what it asked for is known once it settles.
+    const st = statusCache.get(session.id);
+    const body = event !== 'finished' ? c.body
+      : st?.ask ? 'Finished, and asked you for something.'
+      : st?.background ? 'Finished its turn. A job it started is still running.'
+      : c.body;
     // Tag includes the event so a "finished" doesn't silently replace a pending
     // "waiting" for the same session. Kind lets per-subscription prefs filter.
-    .send({ ...c, tag: `pl-${session.id}-${event}`, sessionId: session.id }, event as 'finished' | 'waiting' | 'error')
-    .catch((err) => console.error('[push] send failed:', err));
+    pushManager
+      .send({ ...c, body, tag: `pl-${session.id}-${event}`, sessionId: session.id }, event as 'finished' | 'waiting' | 'error')
+      .catch((err) => console.error('[push] send failed:', err));
+  };
 
   if (event === 'finished') {
     const t = setTimeout(() => {
       pendingFinished.delete(session.id);
       // Still idle after the settle window (and still alive) → genuinely done.
-      if (attentionCache.get(session.id) === 'idle') deliver();
+      if (turnState(statusCache.get(session.id)) === 'idle') deliver();
     }, FINISHED_SETTLE_MS);
     t.unref?.();
     pendingFinished.set(session.id, t);
     return;
   }
   deliver();
+}
+
+/** Status of a session whose Claude reports its own state. */
+async function claudeSessionStatus(id: string, c: ClaudeStatus): Promise<SessionStatus> {
+  if (c.state === 'busy') {
+    return { attention: 'working', since: c.since, preview: '' };
+  }
+  const turn = await transcripts.lastTurn(c.sessionId);
+  if (c.state === 'waiting') {
+    // The screen knows which question of a form is up; a permission prompt
+    // only says "Do you want to proceed?", so the pending call names it.
+    const pane = await tmuxManager.captureVisible(id);
+    const asked = questionOnScreen(pane);
+    const preview = asked && !/^do you want to /i.test(asked)
+      ? asked
+      : describePending(turn?.pending, pane) ?? asked ?? 'Waiting for your answer';
+    return { attention: 'waiting', since: c.since, preview };
+  }
+  const background = c.state === 'shell';
+  if (turn?.failed) {
+    return { attention: 'error', since: c.since, preview: headline(turn.text ?? ''), background };
+  }
+  const ask = turn?.text ? findAsk(turn.text) ?? undefined : undefined;
+  return {
+    // A job it started is still running and nothing is asked: still at work.
+    attention: background && !ask ? 'working' : 'idle',
+    since: c.since,
+    preview: ask ?? headline(turn?.text ?? ''),
+    ask,
+    background,
+  };
+}
+
+/** Status of anything else (a shell, another tool), read from its screen. */
+async function screenStatus(s: SessionInfo, known: SessionStatus | undefined): Promise<SessionStatus> {
+  const output = Math.max(s.activityAt ?? 0, ...s.windows.map((w) => w.activityAt ?? 0));
+  const age = Math.floor(Date.now() / 1000) - output;
+  // Every state change draws something. A pane that just drew is read once
+  // more when it has settled: "still streaming" depends on the clock.
+  if (known && lastReadOutput.get(s.id) === output) return known;
+  const pane = await tmuxManager.captureVisible(s.id);
+  if (age >= 2) lastReadOutput.set(s.id, output);
+  return { attention: classifyPane(pane, age), since: output, preview: contentLine(pane) };
 }
 
 // Fast monitor loop — drives live unseen badges + attention detection (and the
@@ -1607,35 +1687,24 @@ function startSessionMonitor(): void {
     running = true;
     try {
       const sessions = await tmuxManager.listSessions(profileManager.getMap());
-      // Reclassify only sessions whose tmux activity changed since last tick —
-      // every state change (output, prompt, permission box) bumps activity, so
-      // this catches transitions while skipping idle panes.
+      const claudes = await readClaudeStatuses();
       for (const s of sessions) {
-        const act = s.activityAt ?? 0;
-        if (attentionCache.has(s.id) && lastClassifiedActivity.get(s.id) === act) continue;
-        lastClassifiedActivity.set(s.id, act);
-        const pane = await tmuxManager.captureVisible(s.id);
-        const next = classifyPane(pane, s.idleSeconds ?? 999);
-        const prev = attentionCache.get(s.id);
-        attentionCache.set(s.id, next);
-        if (prev && prev !== next) onAttentionTransition(s, prev, next);
-        // Preview = last visible line with real content, from the capture we
-        // already paid for. Lines without alphanumerics (blank, box-drawing
-        // borders of TUIs) don't count.
-        const contentLine = pane
-          .split('\n')
-          .reverse()
-          .map((l) => l.trim())
-          .find((l) => /[a-zA-Z0-9]/.test(l));
-        previewCache.set(s.id, (contentLine ?? '').slice(0, 120));
+        const known = statusCache.get(s.id);
+        const c = claudes.get(s.id);
+        const next = c ? await claudeSessionStatus(s.id, c) : await screenStatus(s, known);
+        if (c) lastReadOutput.delete(s.id);
+        statusCache.set(s.id, next);
+        const was = turnState(known);
+        const now = turnState(next);
+        if (was && now && was !== now) onAttentionTransition(s, was, now);
       }
+      transcripts.prune(new Set([...claudes.values()].map((c) => c.sessionId)));
       // Drop tracking state for sessions that no longer exist.
       const live = new Set(sessions.map((s) => s.id));
-      for (const id of [...attentionCache.keys()]) {
+      for (const id of [...statusCache.keys()]) {
         if (!live.has(id)) {
-          attentionCache.delete(id);
-          previewCache.delete(id);
-          lastClassifiedActivity.delete(id);
+          statusCache.delete(id);
+          lastReadOutput.delete(id);
           lastSeen.delete(id);
         }
       }

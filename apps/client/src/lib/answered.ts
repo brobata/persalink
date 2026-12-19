@@ -1,21 +1,19 @@
 /**
  * @file Answered from Home
- * @description What the client knows that the server cannot see yet. The
- *   server re-reads a session's state only when tmux reports new activity
- *   for it, and tmux does not count output in a session nobody is attached
- *   to; so after Home types an answer (lib/useInlineAnswer, no attach), the
- *   server can keep listing that agent as waiting long after it moved on.
- *   This book remembers each inline answer and shows the session as working
- *   (then idle after a minute), with "Answered: Yes" as its line, until the
- *   server's own snapshot of it changes; from then on the server is right
- *   again. Every list reads the patched sessions, so Home, the sidebar, the
+ * @description What the client knows a moment before the server does. After
+ *   Home types an answer (lib/useInlineAnswer, no attach) the server's next
+ *   look is up to a few seconds away. This book remembers each inline answer
+ *   and shows the session as working, with "Answered: Yes" as its line, until
+ *   the server's own snapshot of it changes. If the server still says waiting
+ *   after ANSWERED_HOLD_MS the answer did not land, and the question comes
+ *   back. Every list reads the patched sessions, so Home, the sidebar, the
  *   wait pill and the palette agree. Pure; the store applies it.
  */
 
 import type { SessionInfo } from '@persalink/shared/protocol';
 
-/** After this long an answered agent reads as idle rather than working. */
-export const ANSWERED_WORKING_MS = 60_000;
+/** How long an answer is trusted over a server that still says waiting. */
+export const ANSWERED_HOLD_MS = 15_000;
 
 interface Entry {
   /** The server's snapshot when the answer went in. */
@@ -47,15 +45,14 @@ export function createAnsweredBook(): AnsweredBook {
         seen.add(s.id);
         const e = book.get(s.id);
         if (!e || patched.has(s)) return s;
-        // The server has news (or no longer says waiting): it is right again.
-        if (s.attention !== 'waiting' || s.activityAt !== e.activityAt || s.preview !== e.preview) {
+        // The server has news, or has had time to look again: it is right.
+        if (now - e.at >= ANSWERED_HOLD_MS || s.attention !== 'waiting' || s.activityAt !== e.activityAt || s.preview !== e.preview) {
           book.delete(s.id);
           return s;
         }
-        const working = now - e.at < ANSWERED_WORKING_MS;
         const row = {
           ...s,
-          attention: working ? 'working' : 'idle',
+          attention: 'working',
           preview: `Answered: ${e.label}`,
           unseen: false,
           // The patched row's age counts from the answer, not the old prompt.
