@@ -82,7 +82,10 @@ test('confirm: the same question about another command is not the same question'
   // A rule drawn by the command does not hide what comes before it.
   const sly = promptFromCapture(dialog(`rm -rf build\n ${'─'.repeat(40)}\n Bash command\n ls`))!;
   assert.match(sly.body!, /rm -rf build/);
-  // Whatever the question's wording.
+  // Nothing says what a Yes approves, whatever the wording; a form needs no more.
+  const bare = [ '─'.repeat(40), ' Allow this action?', ' ❯ 1. Yes', '   2. No', ''];
+  assert.equal(promptFromCapture([...bare, ' esc to cancel'].join('\n')), null);
+  assert.equal(promptFromCapture([...bare, ' enter to select · esc to cancel'].join('\n'))?.form, true);
   assert.equal(promptFromCapture([' rm -rf build', ' Allow this command?', ' ❯ 1. Yes', '   2. No'].join('\n')), null);
   // The top of the dialog is off screen: no answer is offered.
   assert.equal(promptFromCapture(dialog('ls').split('\n').slice(2).join('\n')), null);

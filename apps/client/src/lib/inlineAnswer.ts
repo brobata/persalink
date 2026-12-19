@@ -68,10 +68,11 @@ export function promptFromCapture(text: string): ClaudePrompt | null {
   // A multi-select needs several toggles and then Next: open the session.
   if (!p || p.multi) return null;
   const body = dialogBody(lines, p.question);
-  // Its top is off screen, or "Do you want to proceed?" has nothing to say
-  // what: open it and read.
-  if (body === null || (!body && /^do you want to /i.test(p.question))) return null;
-  return { ...p, body };
+  const form = /enter to select\b.*\besc to cancel\s*$/i.test(lines.slice(-2).join(' '));
+  // Its top is off screen, or nothing says what a Yes would approve: open it
+  // and read.
+  if (body === null || (!body && !form)) return null;
+  return { ...p, body, form };
 }
 
 /** The dialog's text between its top rule and its question, frames gone; null
@@ -93,7 +94,7 @@ const steady = (body = '') => body.replace(/^((?:⚠\S*\s*)?Claude Code will aut
  *  the key. The dialog counts because every command asks the same question. */
 export function samePrompt(a: ClaudePrompt | null, b: ClaudePrompt | null): boolean {
   if (!a || !b) return false;
-  return a.question === b.question
+  return a.question === b.question && !a.form === !b.form
     && a.body !== undefined && b.body !== undefined && steady(a.body) === steady(b.body)
     && a.options.length === b.options.length
     && a.options.every((o, i) => o.key === b.options[i].key && o.label === b.options[i].label);

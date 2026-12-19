@@ -67,20 +67,11 @@ export async function readClaudeStatuses(dir = CLAUDE_DIR): Promise<Map<string, 
   return out;
 }
 
-export interface PendingCall {
-  tool: string;
-  /** The command or file itself, never the model's description of it. */
-  target: string;
-}
-
 export interface LastTurn {
   /** The agent's last words, when nothing came from the user after them. */
   text: string | null;
   /** The turn died on an API error or a usage limit. */
   failed: boolean;
-  /** The one tool call still without a result; null when there are several,
-   *  because then nothing here says which one is being asked about. */
-  pending: PendingCall | null;
 }
 
 interface Entry {
@@ -90,76 +81,28 @@ interface Entry {
   isApiErrorMessage?: boolean;
   message?: { content?: unknown };
 }
-interface Block { type?: string; id?: string; tool_use_id?: string; text?: string; name?: string; input?: Record<string, unknown> }
+interface Block { type?: string; text?: string }
 
 const blocks = (e: Entry): Block[] => {
   const c = e.message?.content;
   return Array.isArray(c) ? c as Block[] : typeof c === 'string' ? [{ type: 'text', text: c }] : [];
 };
 
-function pendingCall(b: Block): PendingCall | null {
-  const target = [b.input?.command, b.input?.file_path, b.input?.url].find((v) => typeof v === 'string' && v.trim());
-  return b.name && target ? { tool: b.name, target: (target as string).trim() } : null;
-}
-
-/**
- * "Bash: git push", only when the dialog on screen shows that very command.
- * The prompt may belong to a subagent, and a card must never name one command
- * while its Yes button approves another.
- */
-export function describePending(call: PendingCall | null | undefined, pane: string): string | null {
-  if (!call) return null;
-  const lines = call.target.split('\n');
-  const first = lines[0].trim();
-  // Only the dialog counts: from its top rule (first column; the command's own
-  // text is indented) to the question above option 1.
-  const raw = pane.split('\n');
-  const rows = raw.map((l) => l.replace(/^[\s│┃▎▏]+|[\s│┃]+$/g, ''));
-  let end = rows.length - 1;
-  while (end >= 0 && !/^do you want to /i.test(rows[end])) end--;
-  let top = end;
-  while (top >= 0 && !/^[╭─]─{10,}/.test(raw[top])) top--;
-  if (top < 0) return null;
-  // Under the title: perhaps a description, then the command, then Claude's own
-  // notice. The last block before the notice has to be the command, all of it,
-  // wrapped or not; any further block means the dialog holds something else.
-  const squash = (t: string) => t.replace(/\s+/g, '');
-  const blocks = rows.slice(top + 2, end).map((l) => (/^[╌┄]*$/.test(l) ? '\0' : squash(l))).join('').split('\0')
-    .filter((t) => t && !/^(⚠\S*)?ClaudeCode(can't|willautomatically)/.test(t));
-  if (blocks.length > 2 || blocks[blocks.length - 1] !== squash(call.target)) return null;
-  const cut = first.length > 140;
-  const more = lines.length > 1 ? ` … (${lines.length} lines)` : '';
-  return `${call.tool}: ${cut ? `${first.slice(0, 140)}…` : first}${more}`;
-}
-
 /** The end of a conversation, from transcript lines (oldest first). */
 export function parseLastTurn(lines: readonly string[]): LastTurn {
-  const none: LastTurn = { text: null, failed: false, pending: null };
-  const answered = new Set<string>();
-  const open: Block[] = [];
   for (let i = lines.length - 1; i >= 0; i--) {
     let e: Entry;
     try { e = JSON.parse(lines[i]); } catch { continue; }
     if (e.isSidechain || e.isMeta) continue;
-    if (e.type === 'user') {
-      const results = blocks(e).filter((b) => b.type === 'tool_result');
-      // Anything else from the user after the agent spoke: the ball is not
-      // with them, and no older call is still open.
-      if (results.length === 0) break;
-      for (const r of results) if (r.tool_use_id) answered.add(r.tool_use_id);
-      continue;
-    }
+    // Anything from the user after the agent spoke: the ball is not with them.
+    if (e.type === 'user') break;
     if (e.type !== 'assistant') continue;
     const bs = blocks(e);
-    const tools = bs.filter((b) => b.type === 'tool_use');
-    if (tools.length === 0 && answered.size === 0 && open.length === 0) {
-      const text = bs.filter((b) => b.type === 'text' && b.text?.trim()).map((b) => b.text).join('\n');
-      if (text) return { text, failed: e.isApiErrorMessage === true, pending: null };
-      continue;
-    }
-    open.push(...tools.filter((t) => !t.id || !answered.has(t.id)));
+    if (bs.some((b) => b.type === 'tool_use')) break;
+    const text = bs.filter((b) => b.type === 'text' && b.text?.trim()).map((b) => b.text).join('\n');
+    if (text) return { text, failed: e.isApiErrorMessage === true };
   }
-  return open.length === 1 ? { ...none, pending: pendingCall(open[0]) } : none;
+  return { text: null, failed: false };
 }
 
 /** Reads transcripts' ends, again only when a file changed. */

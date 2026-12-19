@@ -21,8 +21,8 @@ import { verifyCode, isUsedCode } from '../totp';
 import { RateLimiter } from '../rateLimiter';
 import { audit } from '../auditLog';
 import type { ClientMessage, ServerMessage, SessionInfo } from '@persalink/shared/protocol';
-import { classifyPane, contentLine, questionOnScreen, type Attention } from '../attention';
-import { describePending, readClaudeStatuses, TranscriptReader, type ClaudeStatus } from '../claudeStatus';
+import { classifyPane, contentLine, promptText, type Attention } from '../attention';
+import { readClaudeStatuses, TranscriptReader, type ClaudeStatus } from '../claudeStatus';
 import { findAsk, headline } from '../finalMessage';
 import { PushManager } from '../pushManager';
 import { PROTOCOL_VERSION, parseClientMessage } from '@persalink/shared/protocol';
@@ -1633,17 +1633,11 @@ async function claudeSessionStatus(id: string, c: ClaudeStatus): Promise<Session
   if (c.state === 'busy') {
     return { attention: 'working', since: c.since, preview: '' };
   }
-  const turn = await transcripts.lastTurn(c.sessionId);
   if (c.state === 'waiting') {
-    // The screen knows which question of a form is up; a permission prompt
-    // only says "Do you want to proceed?", so the pending call names it.
-    const pane = await tmuxManager.captureVisible(id);
-    const asked = questionOnScreen(pane);
-    const preview = asked && !/^do you want to /i.test(asked)
-      ? asked
-      : describePending(turn?.pending, pane) ?? asked ?? 'Waiting for your answer';
+    const preview = promptText(await tmuxManager.captureVisible(id)) ?? 'Waiting for your answer';
     return { attention: 'waiting', since: c.since, preview };
   }
+  const turn = await transcripts.lastTurn(c.sessionId);
   const background = c.state === 'shell';
   if (turn?.failed) {
     return { attention: 'error', since: c.since, preview: headline(turn.text ?? ''), background };

@@ -39,6 +39,9 @@ export interface ClaudePrompt {
   /** What the dialog shows above its question (the command, the file): what a
    *  Yes approves. Set when the prompt was read from a capture. */
   body?: string;
+  /** A question form (its footer says "enter to select"), not a permission
+   *  prompt: the question says it all. */
+  form?: boolean;
   /** The form's question tabs, when it asks more than one. */
   steps?: PromptStep[];
 }

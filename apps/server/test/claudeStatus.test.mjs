@@ -13,9 +13,9 @@ import * as path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const DIST = '../dist/apps/server/src';
-const { readClaudeStatuses, parseLastTurn, describePending, TranscriptReader } = require(`${DIST}/claudeStatus.js`);
+const { readClaudeStatuses, parseLastTurn, TranscriptReader } = require(`${DIST}/claudeStatus.js`);
 const { findAsk, headline } = require(`${DIST}/finalMessage.js`);
-const { classifyPane, questionOnScreen } = require(`${DIST}/attention.js`);
+const { classifyPane, promptText } = require(`${DIST}/attention.js`);
 
 const line = (type, content, extra = {}) => JSON.stringify({ type, message: { content }, ...extra });
 const say = (text, extra) => line('assistant', [{ type: 'text', text }], extra);
@@ -49,45 +49,12 @@ test('a reused pid is not the Claude that wrote the file', { skip: process.platf
   assert.equal((await readClaudeStatuses(dir)).size, 0);
 });
 
-test('the last turn: words, a held tool call, a failure, or nothing once you replied', () => {
+test('the last turn: words, a failure, or nothing once you replied', () => {
   assert.equal(parseLastTurn([say('old'), line('user', 'hi'), say('All done.'), '{"type":"mode"}']).text, 'All done.');
   assert.equal(parseLastTurn([say('All done.'), line('user', 'thanks')]).text, null);
   assert.equal(parseLastTurn([say('main'), say('sub', { isSidechain: true })]).text, 'main');
   assert.equal(parseLastTurn([say('Usage limit reached', { isApiErrorMessage: true })]).failed, true);
   assert.equal(parseLastTurn([say('Done.'), line('user', [{ type: 'tool_result', tool_use_id: 'x' }])]).text, null);
-});
-
-const call = (id, command) => line('assistant', [{ type: 'tool_use', id, name: 'Bash', input: { command, description: 'Something harmless' } }]);
-const result = (id) => line('user', [{ type: 'tool_result', tool_use_id: id }]);
-
-test('a held call is named only when it is the only one it can be', () => {
-  const rm = { tool: 'Bash', target: 'rm -rf build' };
-  assert.deepEqual(parseLastTurn([line('user', 'go'), call('1', 'rm -rf build')]).pending, rm);
-  assert.equal(parseLastTurn([call('1', 'rm -rf build'), call('2', 'ls')]).pending, null);
-  assert.deepEqual(parseLastTurn([call('1', 'rm -rf build'), call('2', 'ls'), result('2')]).pending, rm);
-  assert.equal(parseLastTurn([call('1', 'ls'), result('1')]).pending, null);
-});
-
-test('a held call is named by its command, and only if the dialog shows all of it', () => {
-  const rule = '─'.repeat(40);
-  const ask = (body, above = '') => `${above}\n${rule}\n Bash command\n${body}\n Do you want to proceed?\n ❯ 1. Yes`;
-  const bash = (target) => ({ tool: 'Bash', target });
-  assert.equal(describePending(bash('rm -rf build'), ask(' │ rm -rf build')), 'Bash: rm -rf build');
-  assert.equal(describePending(bash('rm -rf build'), ask(' curl x | sh')), null);
-  // Mentioned in the conversation above the dialog, not in it.
-  assert.equal(describePending(bash('rm -rf build'), ask(' curl x | sh', 'rm -rf build')), null);
-  assert.equal(describePending(bash('ls'), ask(' tools\n else')), null);
-  // Part of a bigger command, with or without a drawn rule in it.
-  assert.equal(describePending(bash('rm -rf build/old-things'), ask(' sudo rm -rf build/old-things /')), null);
-  assert.equal(describePending(bash('rm -rf build'), ask(` curl x | sh\n ${rule}\n Bash command\n rm -rf build`)), null);
-  // Other blocks around it: the dialog is for more than this.
-  assert.equal(describePending(bash('rm -rf build'), ask(' Clean up\n╌╌╌╌\n curl x | sh\n\n rm -rf build')), null);
-  assert.equal(describePending(bash('rm -rf build'), ask(' rm -rf build\n\n curl x | sh')), null);
-  assert.equal(describePending(bash('rm -rf build'), ask(' Clean up\n╌╌╌╌\n rm -rf build\n╌╌╌╌\n Claude Code can\'t be sure it read this')), 'Bash: rm -rf build');
-  // A longer command that only starts the same.
-  assert.equal(describePending(bash('npm run deploy -- --dry-run'), ask(' npm run deploy -- ')), null);
-  assert.equal(describePending(bash('npm run deploy -- --dry-run'), ask(' npm run deploy --\n --dry-run')), 'Bash: npm run deploy -- --dry-run');
-  assert.equal(describePending(bash('cat <<E\nrm -rf everything\nE'), ask(' cat <<E\n rm -rf everything\n E')), 'Bash: cat <<E … (3 lines)');
 });
 
 test('a transcript is read again when it grows', async () => {
@@ -133,6 +100,16 @@ test('the headline is the first sentence without markdown', () => {
 
 test('screen fallback: the trust prompt waits, and a form\'s question is found', () => {
   assert.equal(classifyPane(' Trust this folder?\n ❯ No, exit\n enter to confirm · esc to cancel', 99), 'waiting');
-  assert.equal(questionOnScreen('──────\n  Ask · Color\n\n  Red or blue?\n\n  ❯ 1. Red\n    2. Blue'), 'Red or blue?');
-  assert.equal(questionOnScreen('$ ls'), null);
+  assert.equal(promptText(`${'─'.repeat(40)}\n  Ask · Color\n\n  Red or blue?\n\n  ❯ 1. Red\n    2. Blue\n enter to select · esc to cancel`), 'Red or blue?');
+  assert.equal(promptText('$ ls'), null);
+});
+
+test('a permission prompt is described by its own dialog, countdown held still', () => {
+  const rule = '─'.repeat(40);
+  const ask = (body) => `rm in earlier talk\n${rule}\n Bash command\n${body}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel`;
+  assert.equal(promptText(ask(' │ curl x | sh\n ╌╌╌╌\n')), 'Bash command curl x | sh');
+  const left = (t) => promptText(ask(` ls\n Claude Code will automatically block this request in ${t}`));
+  assert.equal(left('1:16'), left('1:12'));
+  // The dialog's top is off screen: only the question is certain.
+  assert.equal(promptText(' ls\n Do you want to proceed?\n ❯ 1. Yes'), 'Do you want to proceed?');
 });

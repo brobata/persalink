@@ -16,13 +16,29 @@ export function contentLine(pane: string): string {
   return (line ?? '').slice(0, 120);
 }
 
-/** The question a numbered prompt asks: the line above its first option. */
-export function questionOnScreen(pane: string): string | null {
-  const lines = pane.split('\n').map((l) => l.replace(/[│┃|╭╮╰╯─━╌]+/g, ' ').trim());
-  let i = lines.length - 1;
-  while (i >= 0 && !/^[❯›>]?\s*1\.\s/.test(lines[i])) i--;
-  for (i--; i >= 0; i--) if (/[a-zA-Z0-9]/.test(lines[i])) return lines[i].slice(0, 160);
-  return null;
+/**
+ * What a numbered prompt asks, in its own words. A question form gives its
+ * question. A permission prompt always asks the same thing, so it gives the
+ * dialog above the question: the command or file it is about. The dialog
+ * starts under a rule at the first column (its own text is indented).
+ */
+export function promptText(pane: string): string | null {
+  const raw = pane.split('\n');
+  const rows = raw.map((l) => l.replace(/[│┃▎▏╭╮╰╯]+/g, ' ').trim());
+  const worded = (l: string) => /[^\s─╌┄-]/.test(l);
+  let q = rows.length - 1;
+  while (q >= 0 && !/^[❯›>]?\s*1\.\s/.test(rows[q])) q--;
+  if (q < 0) return null;
+  const form = /enter to select/i.test(rows.slice(q).join(' '));
+  for (q--; q >= 0 && !worded(rows[q]);) q--;
+  if (q < 0) return null;
+  let top = q;
+  while (top >= 0 && !/^[╭─]─{10,}/.test(raw[top])) top--;
+  const body = form || top < 0 ? '' : rows.slice(top + 1, q).filter(worded).join(' ')
+    // Its countdown ticks every second; the list should not.
+    .replace(/(automatically block this request in) \d+:\d\d/, '$1 a moment');
+  const text = body || rows[q];
+  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
 }
 
 /**
