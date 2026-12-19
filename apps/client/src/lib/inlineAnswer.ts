@@ -67,24 +67,31 @@ export function promptFromCapture(text: string): ClaudePrompt | null {
   const p = parseClaudePrompt(lines);
   // A multi-select needs several toggles and then Next: open the session.
   if (!p || p.multi) return null;
-  const body = dialogBody(lines, p.question);
+  const rows = aboveOptions(lines);
   const form = /enter to select\b.*\besc to cancel\s*$/i.test(lines.slice(-2).join(' '));
-  // Its top is off screen, or nothing says what a Yes would approve: open it
-  // and read.
-  if (body === null || (!body && !form)) return null;
-  return { ...p, body, form };
+  // Its top is off screen: open it and read.
+  if (!rows) return null;
+  if (form) return { ...p, body: rows.join('\n'), form };
+  // A permission prompt: the question is the row right above the options, and
+  // the rest says what a Yes approves. Anything else is not safe to answer
+  // from a card.
+  const question = rows.pop();
+  if (question !== p.question || rows.length === 0) return null;
+  return { ...p, body: rows.join('\n'), form };
 }
 
-/** The dialog's text between its top rule and its question, frames gone; null
- *  when its top is not on screen. The rule starts at the first column, which
- *  a command's own text never does (Claude indents the dialog). */
-function dialogBody(lines: readonly string[], question: string): string | null {
+/** Every worded row from the dialog's top rule down to its first option,
+ *  frames gone; null when the top is not on screen. By position only: text
+ *  inside a command can look like anything. The rule starts at the first
+ *  column, which a command's own text never does (Claude indents the dialog). */
+function aboveOptions(lines: readonly string[]): string[] | null {
   const plain = lines.map((l) => l.replace(/[│┃▎▏╭╮╰╯]+/g, ' ').trim());
-  const q = plain.lastIndexOf(question);
-  let top = q;
+  let end = plain.length - 1;
+  while (end >= 0 && !/^[❯›>]?\s*1\.\s/.test(plain[end])) end--;
+  let top = end;
   while (top >= 0 && !/^[╭─]─{10,}/.test(lines[top])) top--;
   if (top < 0) return null;
-  return plain.slice(top + 1, q).filter((l) => /[^\s─╌┄-]/.test(l)).join('\n');
+  return plain.slice(top + 1, end).filter((l) => /[^\s─╌┄-]/.test(l));
 }
 
 /** The dialog's own countdown row ticks while it waits; nothing else may differ. */

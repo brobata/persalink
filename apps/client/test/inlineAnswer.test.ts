@@ -82,6 +82,11 @@ test('confirm: the same question about another command is not the same question'
   // A rule drawn by the command does not hide what comes before it.
   const sly = promptFromCapture(dialog(`rm -rf build\n ${'─'.repeat(40)}\n Bash command\n ls`))!;
   assert.match(sly.body!, /rm -rf build/);
+  // A line in the command that reads like a question hides nothing after it.
+  for (const line of ['Review your answers', 'Do you want to proceed?']) {
+    const got = promptFromCapture(dialog(`echo\n ${line}\n rm -rf build`));
+    assert.ok(got === null || /rm -rf build/.test(got.body!), line);
+  }
   // Nothing says what a Yes approves, whatever the wording; a form needs no more.
   const bare = [ '─'.repeat(40), ' Allow this action?', ' ❯ 1. Yes', '   2. No', ''];
   assert.equal(promptFromCapture([...bare, ' esc to cancel'].join('\n')), null);
