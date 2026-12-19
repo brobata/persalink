@@ -67,29 +67,33 @@ export function promptFromCapture(text: string): ClaudePrompt | null {
   const p = parseClaudePrompt(lines);
   // A multi-select needs several toggles and then Next: open the session.
   if (!p || p.multi) return null;
-  return { ...p, body: dialogBody(lines, p.question) };
+  const body = dialogBody(lines, p.question);
+  // "Do you want to proceed?" with nothing to say what: open it and read.
+  if (!body && /^do you want to /i.test(p.question)) return null;
+  return { ...p, body: body ?? '' };
 }
 
-/** The dialog's text between its top rule and its question, frames gone. */
-function dialogBody(lines: readonly string[], question: string): string {
+/** The dialog's text between its top rule and its question, frames gone; null
+ *  when its top is not on screen. The rule starts at the first column, which
+ *  a command's own text never does (Claude indents the dialog). */
+function dialogBody(lines: readonly string[], question: string): string | null {
   const plain = lines.map((l) => l.replace(/[│┃▎▏╭╮╰╯]+/g, ' ').trim());
   const q = plain.lastIndexOf(question);
-  if (q < 0) return '';
   let top = q;
-  while (top > 0 && !/^─{10,}/.test(plain[top - 1])) top--;
-  return plain.slice(top, q)
-    .filter((l) => /[^\s─╌┄-]/.test(l))
-    .join('\n')
-    // A countdown in the dialog ticks while it waits; it is the same dialog.
-    .replace(/\b\d+:\d\d\b/g, '');
+  while (top >= 0 && !/^[╭─]─{10,}/.test(lines[top])) top--;
+  if (top < 0) return null;
+  return plain.slice(top + 1, q).filter((l) => /[^\s─╌┄-]/.test(l)).join('\n');
 }
+
+/** The dialog's own countdown row ticks while it waits; nothing else may differ. */
+const steady = (body = '') => body.replace(/^((?:⚠\S*\s*)?Claude Code will automatically block this request in) \d+:\d\d/gm, '$1');
 
 /** Same dialog, same question, same options in the same order: safe to type
  *  the key. The dialog counts because every command asks the same question. */
 export function samePrompt(a: ClaudePrompt | null, b: ClaudePrompt | null): boolean {
   if (!a || !b) return false;
   return a.question === b.question
-    && (a.body ?? '') === (b.body ?? '')
+    && steady(a.body) === steady(b.body)
     && a.options.length === b.options.length
     && a.options.every((o, i) => o.key === b.options[i].key && o.label === b.options[i].label);
 }

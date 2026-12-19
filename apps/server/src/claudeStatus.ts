@@ -111,20 +111,20 @@ export function describePending(call: PendingCall | null | undefined, pane: stri
   if (!call) return null;
   const lines = call.target.split('\n');
   const first = lines[0].trim();
-  // Only the dialog counts: from its top rule to the question above option 1.
-  const rows = pane.split('\n').map((l) => l.replace(/^[\s│┃▎▏]+|[\s│┃]+$/g, ''));
+  // Only the dialog counts: from its top rule (first column; the command's own
+  // text is indented) to the question above option 1.
+  const raw = pane.split('\n');
+  const rows = raw.map((l) => l.replace(/^[\s│┃▎▏]+|[\s│┃]+$/g, ''));
   let end = rows.length - 1;
   while (end >= 0 && !/^do you want to /i.test(rows[end])) end--;
   let top = end;
-  while (top >= 0 && !/^─{10,}/.test(rows[top])) top--;
+  while (top >= 0 && !/^[╭─]─{10,}/.test(raw[top])) top--;
   if (top < 0) return null;
-  const dialog = rows.slice(top + 1, end);
-  // The whole command, wrapped or not. A short one needs a row of its own:
-  // "ls" is inside too many other words.
+  // One block of it (between dashed rules or blank rows, the title aside) has
+  // to be the command, all of it and nothing more, wrapped or not.
   const squash = (t: string) => t.replace(/\s+/g, '');
-  const shown = dialog.includes(call.target)
-    || (call.target.length >= 20 && squash(dialog.join('')).includes(squash(call.target)));
-  if (!shown) return null;
+  const blocks = rows.slice(top + 2, end).map((l) => (/^[╌┄]*$/.test(l) ? '\0' : squash(l))).join('').split('\0');
+  if (!blocks.includes(squash(call.target))) return null;
   const cut = first.length > 140;
   const more = lines.length > 1 ? ` … (${lines.length} lines)` : '';
   return `${call.tool}: ${cut ? `${first.slice(0, 140)}…` : first}${more}`;

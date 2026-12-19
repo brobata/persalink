@@ -20,6 +20,7 @@ const SCREEN = [
   '● Bash(npm run migrate -- --prod)',
   '',
   '╭──────────────────────────────────────────╮',
+  '│ npm run migrate -- --prod                │',
   '│ Do you want to proceed?                  │',
   '│ ❯ 1. Yes                                 │',
   "│   2. Yes, and don't ask again for npm    │",
@@ -69,12 +70,20 @@ test('confirm: types only while the same question is on screen', () => {
 test('confirm: the same question about another command is not the same question', () => {
   const dialog = (cmd: string, left = '1:16') => [
     'earlier talk', '─'.repeat(40), ' Bash command', ` │ ${cmd}`, '╌'.repeat(40),
-    ` Will block this request in ${left}`, ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' esc to cancel',
+    ` ⚠ Claude Code will automatically block this request in ${left}, to avoid`, ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' esc to cancel',
   ].join('\n');
   const asked = promptFromCapture(dialog('ls'))!;
   assert.match(asked.body!, /^Bash command\nls\n/);
   assert.equal(confirmOption(asked, promptFromCapture(dialog('rm -rf build')), asked.options[0]), null);
   assert.equal(confirmOption(asked, promptFromCapture(dialog('ls', '0:58')), asked.options[0])?.key, '1');
+  // A time inside the command is part of the command.
+  const at = promptFromCapture(dialog('at 10:30 job'))!;
+  assert.equal(confirmOption(at, promptFromCapture(dialog('at 11:45 job')), at.options[0]), null);
+  // A rule drawn by the command does not hide what comes before it.
+  const sly = promptFromCapture(dialog(`rm -rf build\n ${'─'.repeat(40)}\n Bash command\n ls`))!;
+  assert.match(sly.body!, /rm -rf build/);
+  // The top of the dialog is off screen: no answer is offered.
+  assert.equal(promptFromCapture(dialog('ls').split('\n').slice(2).join('\n')), null);
 });
 
 test('peek key: moves with the preview and the activity', () => {
