@@ -1,7 +1,7 @@
 /**
  * @file Profile groups
  * @description One grouping rule for every profile list (desktop sidebar,
- *   desktop Home, phone rail and Manage sheet, command palette): pinned
+ *   desktop Home, phone Home and Manage sheet, command palette): pinned
  *   profiles first, then one group per `profile.group` in the order the
  *   groups first appear in the saved profile order, then profiles with no
  *   group under "Other", and an Archive group always last and folded by

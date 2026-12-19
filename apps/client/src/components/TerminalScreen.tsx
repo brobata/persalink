@@ -19,7 +19,7 @@ import { SnippetSheet } from './SnippetSheet';
 import { useVoiceInput, voiceSupported } from '../lib/voiceInput';
 import { softKeyboardCover } from '../lib/softKeyboard';
 import { saveDims } from '../lib/terminalDims';
-import { createSwipeAutoSpacer } from '../lib/swipeAutoSpace';
+import { createSwipeAutoSpacer, listenForCommits } from '../lib/swipeAutoSpace';
 import { uploadFiles } from '../lib/upload';
 import { orderSessions } from '../lib/sessionOrder';
 import { ExitedTombstone } from './ExitedTombstone';
@@ -235,10 +235,19 @@ export function TerminalScreen() {
   // keyboard; it shows from the first dictated phrase until an Enter or
   // Ctrl+C reaches the session by any route.
   const [dictPending, setDictPending] = useState(false);
+  // Puts back the space between swiped words (lib/swipeAutoSpace). It hears
+  // every send, so it knows what is before the cursor.
+  const [autoSpacer] = useState(createSwipeAutoSpacer);
   const sendInput = useCallback((data: string) => {
     if (/[\r\x03]/.test(data)) setDictPending(false);
+    autoSpacer.noteSent(data);
     rawSendInput(data);
-  }, [rawSendInput]);
+  }, [rawSendInput, autoSpacer]);
+  // A key that answers a question is not text on the prompt.
+  const sendAnswerKey = useCallback((key: string) => {
+    sendInput(key);
+    autoSpacer.reset();
+  }, [sendInput, autoSpacer]);
   const filesDisabled = useAppStore((s) => s.filesDisabled);
   const endedSession = useAppStore((s) => s.endedSession);
   const restartEnded = useAppStore((s) => s.restartEnded);
@@ -673,7 +682,7 @@ export function TerminalScreen() {
   }, [watching, attachedSession?.id]);
 
   // One send rule: a chip sends at once; line 2 says "Answered: Yes · Stop" for 3s.
-  const { answer: sendAnswer, confirmation } = useAnswerSend(sendInput);
+  const { answer: sendAnswer, confirmation } = useAnswerSend(sendAnswerKey);
 
   // Dictate types each finished phrase straight into the session, like a
   // keyboard; nothing is sent until Enter. The composer (More, the reply chip,
@@ -726,7 +735,7 @@ export function TerminalScreen() {
     const reread = (ms: number) => setTimeout(() => { if (watchPromptRef.current) readPrompt(); }, ms);
     if (o.key === NEXT_KEY) {
       // On to the form's next question (or its review screen).
-      sendInput(NEXT_KEY);
+      sendAnswerKey(NEXT_KEY);
       setPrompt(null);
       reread(600);
       return;
@@ -734,7 +743,7 @@ export function TerminalScreen() {
     if (isRedirectOption(o)) { openReply(); return; }
     if (isTick(o)) {
       // A tick, not an answer: the form stays, the boxes update in place.
-      sendInput(o.key);
+      sendAnswerKey(o.key);
       reread(250);
       return;
     }
@@ -743,7 +752,7 @@ export function TerminalScreen() {
     // Look again once the agent has had time to move on: if the question is
     // still there (the key did not take), the bar comes back.
     setTimeout(() => { if (watchPromptRef.current) readPrompt(); }, 1500);
-  }, [openReply, sendAnswer, readPrompt, sendInput]);
+  }, [openReply, sendAnswer, readPrompt, sendAnswerKey]);
 
   const deliverText = useCallback((text: string, enter: boolean, redirectKey?: string) => {
     const go = () => {
@@ -753,14 +762,14 @@ export function TerminalScreen() {
     };
     if (redirectKey) {
       // Pick "No, and tell Claude..." and give its text field a moment to open.
-      sendInput(redirectKey);
+      sendAnswerKey(redirectKey);
       setPrompt(null);
       setTimeout(go, 300);
     } else {
       go();
     }
     say(enter ? `Sent to ${title}` : 'Inserted · press Enter to send');
-  }, [sendInput, say, title]);
+  }, [sendInput, sendAnswerKey, say, title]);
 
   // Claude: answer the question in full, or copy the last reply.
   const [claudeTab, setClaudeTab] = useState<ClaudeTab | null>(null);
@@ -1284,10 +1293,8 @@ export function TerminalScreen() {
     // so repeated identical keystrokes ("h","h") aren't dropped.
     let composing = false;
     let sentSoFar = '';
-    // Swipe-typing auto-space: re-adds the between-word space that glide
-    // keyboards omit because the cleared helper textarea gives them no
-    // before-cursor context. See lib/swipeAutoSpace.ts.
-    const autoSpacer = createSwipeAutoSpacer();
+    autoSpacer.reset();
+    let stopCommits: (() => void) | null = null;
     // Composition wedge guard. Android IMEs (GBoard/SwiftKey), the voice path,
     // and app-backgrounding mid-word can DROP the compositionend event. With
     // `if (composing) return` in onData below, a stuck `composing=true` then
@@ -1311,11 +1318,20 @@ export function TerminalScreen() {
     if (textarea) {
       textarea.addEventListener('compositionstart', () => { composing = true; kickWatchdog(); });
       textarea.addEventListener('compositionupdate', kickWatchdog);
-      textarea.addEventListener('compositionend', () => { autoSpacer.noteCompositionEnd(); clearComposing(); });
+      textarea.addEventListener('compositionend', () => { autoSpacer.noteCommit(); clearComposing(); });
+      stopCommits = listenForCommits(textarea, {
+        onCommit: (fresh) => {
+          // An empty field has nothing accumulated: "them" then "the" is a
+          // new word, not a shrunken buffer.
+          if (fresh) sentSoFar = '';
+          autoSpacer.noteCommit();
+        },
+        deliver: (text) => term.input(text),
+      });
       // A (re)focus must always yield a typable terminal — clear any stuck
       // composition and reset the delta tracker so a wedged session recovers.
-      textarea.addEventListener('focus', () => { clearComposing(); sentSoFar = ''; autoSpacer.reset(); });
-      textarea.addEventListener('blur', () => { clearComposing(); sentSoFar = ''; autoSpacer.reset(); });
+      textarea.addEventListener('focus', () => { clearComposing(); sentSoFar = ''; });
+      textarea.addEventListener('blur', () => { clearComposing(); sentSoFar = ''; });
       // Suppress mobile keyboard suggestions / browser autocomplete on the
       // hidden input — reduces trigger frequency for the bug above.
       textarea.setAttribute('autocomplete', 'off');
@@ -1985,6 +2001,7 @@ export function TerminalScreen() {
       term.textarea?.removeEventListener('focus', onTermFocus);
       if (resizeTimeoutRef.current) clearTimeout(resizeTimeoutRef.current);
       if (compositionWatchdog) clearTimeout(compositionWatchdog);
+      stopCommits?.();
       cancelKbDismiss();
       if (revealTimer) clearTimeout(revealTimer);
       revealRef.current = null;

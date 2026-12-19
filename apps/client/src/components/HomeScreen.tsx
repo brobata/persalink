@@ -8,7 +8,7 @@
  *   as a one-line row in a stable order (newest started first, so rows do
  *   not jump when an agent flips between working and quiet). Ended folds
  *   to a summary line,
- *   profiles as a chip rail (tap opens, hold starts a new one), and the
+ *   profiles as a list by category (tap opens, hold starts a new one), and the
  *   servers last and quiet. On the Titan the headline moves into the header
  *   ("2 need you · 2 working") so both waiting cards fit above the dock.
  *   The shared phone header, dock, sheets and rows come from components/ui.
@@ -32,7 +32,7 @@ import { WaitCard } from './ui/WaitCard';
 import { SessionRow } from './ui/SessionRow';
 import { StateGlyph } from './ui/StateGlyph';
 import { IconButton } from './ui/IconButton';
-import { ProfileRail } from './ui/ProfileRail';
+import { ProfileList } from './ui/ProfileList';
 import { SessionSwitcher, NewSessionSheet } from './ui/SessionSwitcher';
 import { MoreSheet } from './ui/MoreSheet';
 import { Sheet, useSheetClose } from './ui/Sheet';
@@ -367,7 +367,7 @@ export function HomeScreen() {
             </div>
           )}
 
-          <ProfileRail profiles={profiles} />
+          <ProfileList profiles={profiles} />
 
           {servers.length > 0 && (
             <section className="pl-hgrp servers" data-sec="servers">

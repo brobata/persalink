@@ -1102,7 +1102,7 @@ html.pl-square .pl-mic { width: 48px; height: 48px; }
 /* ------------------------------------------------------------ home inbox */
 /* Phone Home and the Titan (home-launcher.html): the headline, Needs-you
    cards with inline answers, one-line rows, folded Quiet and Ended, the
-   profile chip rail, the servers last. html.pl-square tightens it and
+   profile list, the servers last. html.pl-square tightens it and
    moves the headline into the header. The WaitCard is shared with desktop
    Home (.pl-wc without .touch). */
 @layer components {
@@ -1191,27 +1191,23 @@ html.pl-square .pl-wc.touch .pl-wc-ans .pl-chip.icon { width: 40px; }
 .pl-calm { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px 6px 16px; border: 1px solid var(--color-line); border-radius: var(--r-lg); color: var(--color-fg-2); font: 450 13.5px/18px var(--font-sans); margin-top: 18px; }
 .pl-hhead + .pl-calm { margin-top: 0; }
 
-/* profiles: one chip rail, scrolls sideways, bleeds to the screen edge */
-.pl-rail { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; scroll-padding-inline: 16px; scrollbar-width: none; overscroll-behavior-x: contain; }
-.pl-rail::-webkit-scrollbar { display: none; }
-html.pl-square .pl-rail { margin: 0 -12px; padding: 0 12px 2px; gap: 6px; }
-.pl-pchip {
-  position: relative; flex: none; max-width: 220px; min-width: 132px;
-  height: var(--pl-row-h); display: flex; align-items: center; gap: 10px; padding: 0 14px 0 10px;
-  border-radius: var(--r-lg); border: 1px solid var(--color-line); background: var(--color-bg-1);
-  color: var(--color-fg-1); text-align: left; cursor: pointer; overflow: hidden;
-  user-select: none; -webkit-user-select: none; touch-action: pan-x pan-y;
-  transition: border-color var(--d-press), background-color var(--d-press), transform var(--d-press);
+/* profiles: rows by category, in the same frame as the Active list */
+.pl-pgrp .pl-gh.fold { font-size: 13px; font-weight: 500; color: var(--color-fg-2); }
+.pl-pgrp + .pl-pgrp { margin-top: 2px; }
+.pl-gh + .pl-pgrp > .pl-gh.fold { margin-top: -10px; }
+.pl-prow {
+  position: relative; width: 100%; min-height: var(--pl-row-h); display: flex; align-items: center; gap: 6px; padding: 0 12px 0 10px;
+  border: 0; border-radius: 10px; background: none; color: var(--color-fg-1); text-align: left; cursor: pointer; overflow: hidden;
+  user-select: none; -webkit-user-select: none; touch-action: pan-y; transition: background-color var(--d-press);
 }
-.pl-pchip:hover { border-color: var(--color-line-2); background: var(--color-bg-2); }
-.pl-pchip:active, .pl-pchip.pressing { transform: scale(0.985); background: var(--color-bg-2); }
-.pl-pchip::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--color-accent); transform: scaleX(0); transform-origin: left; opacity: 0; }
-.pl-pchip.pressing::after { opacity: 1; transform: scaleX(1); transition: transform 450ms linear, opacity 60ms; }
-.pl-pchip .tx { min-width: 0; display: flex; flex-direction: column; }
-.pl-pchip .nm { font: 600 13.5px/18px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pl-pchip .fact, .pl-mfact .fact { display: flex; align-items: center; gap: 5px; font: 450 12px/16px var(--font-sans); color: var(--color-fg-3); white-space: nowrap; overflow: hidden; }
-.pl-pchip .fact.bad, .pl-mfact .fact.bad { color: var(--color-danger); }
-.pl-pchip .fact .bd, .pl-mfact .fact .bd { width: 6px; height: 6px; border-radius: 1.5px; background: var(--color-danger); flex: none; }
+.pl-prow:hover { background: color-mix(in srgb, var(--color-bg-3) 60%, transparent); }
+.pl-prow:active, .pl-prow.pressing { background: var(--color-bg-3); }
+.pl-prow::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--color-accent); transform: scaleX(0); transform-origin: left; opacity: 0; }
+.pl-prow.pressing::after { opacity: 1; transform: scaleX(1); transition: transform 450ms linear, opacity 60ms; }
+.pl-prow .nm { flex: 1; min-width: 0; font: 500 14px/20px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-prow .fact, .pl-mfact .fact { display: flex; align-items: center; gap: 5px; font: 450 12px/16px var(--font-sans); color: var(--color-fg-3); white-space: nowrap; overflow: hidden; }
+.pl-prow .fact.bad, .pl-mfact .fact.bad { color: var(--color-danger); }
+.pl-prow .fact .bd, .pl-mfact .fact .bd { width: 6px; height: 6px; border-radius: 1.5px; background: var(--color-danger); flex: none; }
 .pl-hint { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font: 450 12.5px/16px var(--font-sans); color: var(--color-fg-3); }
 .pl-hint button { flex: none; height: 36px; padding: 0 10px; margin-right: -10px; border-radius: var(--r-sm); background: none; border: 0; color: var(--color-fg-2); font: 500 12.5px/16px var(--font-sans); cursor: pointer; }
 .pl-hint button:active { background: var(--color-bg-3); }
@@ -1259,7 +1255,7 @@ html.pl-square .pl-srv { height: 36px; }
   /* Home: the held answer's line holds still; nothing glows. */
   .pl-sending .bar { animation: none !important; opacity: 0.35; }
   .pl-arrived { animation: none !important; }
-  .pl-pchip.pressing::after { transition: opacity 60ms linear !important; }
+  .pl-prow.pressing::after { transition: opacity 60ms linear !important; }
 }
 
 /* Desktop: the reconnect banner floats above the status bar. */
@@ -1279,11 +1275,6 @@ html.pl-desktop .pl-rebanner:not(.docked) { bottom: 36px; }
 .pl-send-list .age { flex: none; font: 450 11.5px/14px var(--font-sans); color: var(--color-fg-3); font-variant-numeric: tabular-nums; }
 @media (pointer: coarse) { .pl-send-list button { height: 44px; } }
 .pl-term-surround { background: var(--pl-term-bg, var(--color-bg-term)); }
-.pl-rail.grouped { gap: 16px; }
-.pl-rail-grp { flex: none; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.pl-rail-row { display: flex; gap: 8px; }
-html.pl-square .pl-rail-row { gap: 6px; }
-.pl-rail-cat { font: 600 11.5px/14px var(--font-sans); color: var(--color-fg-3); padding-left: 2px; white-space: nowrap; }
 
 /* ---- Live mic: solid accent with a breathing glow and a ripple ring.
    Green = on air (red would read as stop). Owner 11-21. */

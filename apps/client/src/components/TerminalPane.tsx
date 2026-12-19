@@ -25,7 +25,7 @@ import { handleOsc52 } from '../lib/clipboardBridge';
 import { useTerminalStyleStore, getTheme, getFontStack } from '../stores/terminalStyleStore';
 import { useVoiceInput, voiceSupported } from '../lib/voiceInput';
 import { getInitialDims, saveDims } from '../lib/terminalDims';
-import { createSwipeAutoSpacer } from '../lib/swipeAutoSpace';
+import { createSwipeAutoSpacer, listenForCommits } from '../lib/swipeAutoSpace';
 import { uploadFiles } from '../lib/upload';
 import { cleanTerminalCopy } from '@persalink/shared/cleanCopy';
 import { openExternal, promptOpen } from '../lib/linkOpen';
@@ -176,9 +176,18 @@ export function TerminalPane({
 
   useEffect(() => { sessionIdRef.current = sessionId; }, [sessionId]);
 
+  // Puts back the space between swiped words (lib/swipeAutoSpace). It hears
+  // every send, so it knows what is before the cursor.
+  const [autoSpacer] = useState(createSwipeAutoSpacer);
   const sendInput = useCallback((data: string) => {
+    autoSpacer.noteSent(data);
     wsRef.current?.send({ type: 'session.input', data });
-  }, []);
+  }, [autoSpacer]);
+  // A key that answers a question is not text on the prompt.
+  const sendAnswerKey = useCallback((key: string) => {
+    sendInput(key);
+    autoSpacer.reset();
+  }, [sendInput, autoSpacer]);
 
   const sendResize = useCallback((cols: number, rows: number) => {
     wsRef.current?.send({ type: 'session.resize', cols, rows });
@@ -495,16 +504,17 @@ export function TerminalPane({
   // Attach/detach when sessionId prop changes
   // ------------------------------------------------------------------
   useEffect(() => {
+    // Drop any partial-composition residue carried over from the previous
+    // session — otherwise the first keystroke into the new session can
+    // re-send the prior session's buffered text.
+    compositionResetRef.current?.();
+    autoSpacer.reset();
     const client = wsRef.current;
     if (!client || !authedRef.current) return;
     pendingRef.current = [];
     setPaneLinks(null); // links belong to the previous session
     setClaudeReply(null);
     setComposerOpen(false); // a draft never follows the pane to another session
-    // Drop any partial-composition residue carried over from the previous
-    // session — otherwise the first keystroke into the new session can
-    // re-send the prior session's buffered text.
-    compositionResetRef.current?.();
     if (sessionId) {
       const lines = useTerminalStyleStore.getState().historyOnAttach;
       const t = termRef.current;
@@ -726,10 +736,7 @@ export function TerminalPane({
     // leaving `composing` stuck true — which makes onData swallow every
     // keystroke. Blur already recovers, but a focused pane could otherwise
     // wedge until the user clicks away; this force-clears on a composing stall.
-    // Swipe-typing auto-space: re-adds the between-word space that glide
-    // keyboards omit because the cleared helper textarea gives them no
-    // before-cursor context. See lib/swipeAutoSpace.ts.
-    const autoSpacer = createSwipeAutoSpacer();
+    let stopCommits: (() => void) | null = null;
 
     let compositionWatchdog: ReturnType<typeof setTimeout> | null = null;
     const resetComposition = () => {
@@ -737,7 +744,6 @@ export function TerminalPane({
       sentSoFar = '';
       lastSentData = '';
       lastSentTime = 0;
-      autoSpacer.reset();
       if (compositionWatchdog) { clearTimeout(compositionWatchdog); compositionWatchdog = null; }
       // Drain any stale value sitting in the helper textarea so the next
       // burst starts from a clean slate.
@@ -755,13 +761,22 @@ export function TerminalPane({
     const onCompositionUpdate = () => { kickCompositionWatchdog(); };
     const onCompositionEnd = () => {
       composing = false;
-      autoSpacer.noteCompositionEnd();
+      autoSpacer.noteCommit();
       if (compositionWatchdog) { clearTimeout(compositionWatchdog); compositionWatchdog = null; }
     };
     if (textarea) {
       textarea.addEventListener('compositionstart', onCompositionStart);
       textarea.addEventListener('compositionupdate', onCompositionUpdate);
       textarea.addEventListener('compositionend', onCompositionEnd);
+      stopCommits = listenForCommits(textarea, {
+        onCommit: (fresh) => {
+          // An empty field has nothing accumulated: "them" then "the" is a
+          // new word, not a shrunken buffer.
+          if (fresh) sentSoFar = '';
+          autoSpacer.noteCommit();
+        },
+        deliver: (text) => term.input(text),
+      });
       // Suppress mobile keyboard suggestions / browser autocomplete on the
       // hidden input — reduces trigger frequency for the bug above.
       textarea.setAttribute('autocomplete', 'off');
@@ -898,6 +913,7 @@ export function TerminalPane({
         textarea.removeEventListener('compositionend', onCompositionEnd);
       }
       if (compositionWatchdog) clearTimeout(compositionWatchdog);
+      stopCommits?.();
       compositionResetRef.current = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
       osc52Disp.dispose();
@@ -940,12 +956,12 @@ export function TerminalPane({
   const answer = (o: PromptOption) => {
     if (o.key === NEXT_KEY || isTick(o)) {
       // Next, or a tick in a multi-select: the form stays, so read it again soon.
-      sendInput(o.key);
+      sendAnswerKey(o.key);
       if (o.key === NEXT_KEY) setPrompt(null);
       setTimeout(() => { if (watchPromptRef.current) readPrompt(); }, o.key === NEXT_KEY ? 600 : 250);
       return;
     }
-    sendInput(o.key);
+    sendAnswerKey(o.key);
     setPrompt(null);
     if (isRedirectOption(o)) {
       // That option opens Claude's own reply field: write the reply here.

@@ -1,14 +1,15 @@
 /**
- * @file ProfileRail
- * @description Profiles on phone Home and the Titan: one horizontal rail of
- *   chips (monogram, name, one fact). Tap opens the profile's live session,
- *   or starts one when none runs; with two or more live it lists them. Hold
- *   starts a new instance, and says so: the chip fills along its bottom edge
- *   while held, and a one-line hint stays under the rail until the first
- *   hold (or "Got it"). Manage opens the full list (edit, reorder, quick
- *   actions, new profile, scan). Profiles follow their categories
- *   (lib/profileGroups): pinned first, a quiet label where each category
- *   starts, Archive left off the rail (it is in Manage, folded).
+ * @file ProfileList
+ * @description Profiles on phone Home and the Titan: one vertical list of
+ *   rows (icon, name, one fact), in the same frame as the Active list. Tap
+ *   opens the profile's live session, or starts one when none runs; with two
+ *   or more live it lists them. Hold starts a new instance, and says so: the
+ *   row fills along its bottom edge while held, and a one-line hint stays
+ *   under the list until the first hold (or "Got it"). Manage opens the full
+ *   list (edit, reorder, quick actions, new profile, scan). Profiles follow
+ *   their categories (lib/profileGroups): pinned first, a heading per
+ *   category that folds (shared with Manage and the sidebar), Archive left
+ *   off (it is in Manage, folded).
  *   Also exports ProfileSheet (one profile: its sessions, New instance,
  *   quick actions, Edit) and ProfilesSheet (manage all).
  */
@@ -39,13 +40,13 @@ function markHintSeen(): void {
   try { localStorage.setItem(HINT_KEY, '1'); } catch { /* per-viewer nicety only */ }
 }
 
-/** The rail's categories: Archive stays off the rail. */
-function railGroups(profiles: readonly Profile[]): ProfileGroup[] {
+/** Home's categories: Archive stays in Manage. */
+function homeGroups(profiles: readonly Profile[]): ProfileGroup[] {
   return groupProfiles(profiles).filter((g) => !isArchiveGroup(g.label));
 }
 
-/** One fact under a profile's name: health when it is failing, else live count, else "Start". */
-function ProfileFact({ p }: { p: Profile }) {
+/** One fact under a profile's name: health when it is failing, else live count, else `idle`. */
+function ProfileFact({ p, idle }: { p: Profile; idle?: string }) {
   const sessions = useAppStore((s) => s.sessions);
   const health = useAppStore((s) => s.healthStatuses.find((h) => h.profileId === p.id));
   const live = sessions.filter((s) => s.profileId === p.id);
@@ -56,10 +57,10 @@ function ProfileFact({ p }: { p: Profile }) {
     const lead = orderSessions(live)[0];
     return <span className="fact"><StateGlyph state={stateKey(lead)} size={10} />{live.length} live</span>;
   }
-  return <span className="fact">Start</span>;
+  return idle ? <span className="fact">{idle}</span> : null;
 }
 
-function RailChip({ p, onMany, onHeld }: { p: Profile; onMany: (p: Profile) => void; onHeld: () => void }) {
+function ProfileRow({ p, onMany, onHeld }: { p: Profile; onMany: (p: Profile) => void; onHeld: () => void }) {
   const sessions = useAppStore((s) => s.sessions);
   const [pressing, setPressing] = useState(false);
   const live = orderSessions(sessions.filter((s) => s.profileId === p.id));
@@ -79,28 +80,27 @@ function RailChip({ p, onMany, onHeld }: { p: Profile; onMany: (p: Profile) => v
     <button
       type="button"
       {...press}
-      className={`pl-pchip${pressing ? ' pressing' : ''}`}
+      className={`pl-prow${pressing ? ' pressing' : ''}`}
       style={{ WebkitTouchCallout: 'none' }}
       title={`${p.name}${p.cwd ? ` · ${p.cwd}` : ''}\nTap opens${live.length ? ' its session' : ' a session'}. Hold for a new one.`}
       aria-label={`${p.name}. Tap to ${live.length ? 'open' : 'start'}, hold for a new instance.`}
     >
-      <ProfileTile name={p.name} icon={p.icon} color={p.color} size={28} />
-      <span className="tx">
-        <span className="nm">{p.name}</span>
-        <ProfileFact p={p} />
-      </span>
+      <ProfileTile name={p.name} icon={p.icon} color={p.color} size={20} />
+      <span className="nm">{p.name}</span>
+      <ProfileFact p={p} />
     </button>
   );
 }
 
-export function ProfileRail({ profiles }: { profiles: readonly Profile[] }) {
+export function ProfileList({ profiles }: { profiles: readonly Profile[] }) {
   const [many, setMany] = useState<Profile | null>(null);
   const [manage, setManage] = useState(false);
   const [hint, setHint] = useState(() => !hintSeen());
   const dismissHint = useCallback(() => { markHintSeen(); setHint(false); }, []);
-  const groups = railGroups(profiles);
+  const groups = homeGroups(profiles);
   const labelled = !isFlat(groups);
-  const ordered = groups.flatMap((g) => g.items);
+  const folds = useUiStore((s) => s.profileFolds);
+  const toggle = useUiStore((s) => s.toggleProfileGroup);
 
   return (
     <section className="pl-hgrp" data-sec="profiles" aria-label="Profiles">
@@ -110,7 +110,7 @@ export function ProfileRail({ profiles }: { profiles: readonly Profile[] }) {
           <button type="button" className="pl-btn ghost sm pl-gh-btn" onClick={() => setManage(true)}>Manage</button>
         </span>
       </h2>
-      {ordered.length === 0 ? (
+      {groups.length === 0 ? (
         <div className="pl-calm">
           <span className="flex-1 min-w-0">No profiles yet.</span>
           <button type="button" className="pl-btn sm" onClick={() => useAppStore.getState().editProfile(null)}>
@@ -118,22 +118,33 @@ export function ProfileRail({ profiles }: { profiles: readonly Profile[] }) {
           </button>
         </div>
       ) : (
-        <div className={`pl-rail${labelled ? ' grouped' : ''}`}>
-          {groups.map((g) => (
-            <div key={g.key} className="pl-rail-grp" role="group" aria-label={labelled ? g.label : 'Profiles'}>
-              {labelled && <span className="pl-rail-cat">{g.label}</span>}
-              <div className="pl-rail-row" role="list">
-                {g.items.map((p) => (
-                  <div role="listitem" key={p.id} className="contents">
-                    <RailChip p={p} onMany={setMany} onHeld={dismissHint} />
+        groups.map((g) => {
+          const shut = labelled && profileGroupFolded(folds, g.key, g.label);
+          return (
+            <div key={g.key} className="pl-pgrp" role="group" aria-label={labelled ? g.label : 'Profiles'}>
+              {labelled && (
+                <button type="button" className="pl-gh fold" aria-expanded={!shut} onClick={() => toggle(g.key, g.label)}>
+                  <ChevronRight className="chev w-3.5 h-3.5" strokeWidth={1.75} aria-hidden />
+                  <span>{g.label}</span>
+                  <span className="cnt tnum">{g.items.length}</span>
+                </button>
+              )}
+              <div className={`pl-fold${shut ? ' shut' : ''}`}>
+                <div inert={shut}>
+                  <div className="pl-rows" role="list">
+                    {g.items.map((p) => (
+                      <div role="listitem" key={p.id}>
+                        <ProfileRow p={p} onMany={setMany} onHeld={dismissHint} />
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </div>
               </div>
             </div>
-          ))}
-        </div>
+          );
+        })
       )}
-      {hint && ordered.length > 0 && (
+      {hint && groups.length > 0 && (
         <p className="pl-hint">
           <span className="flex-1 min-w-0">Tap opens a profile. Hold one to start a new instance.</span>
           <button type="button" onClick={dismissHint}>Got it</button>
@@ -230,7 +241,7 @@ export function ProfilesSheet({ onClose }: { onClose: () => void }) {
             <ProfileTile name={p.name} icon={p.icon} color={p.color} size={28} />
             <span className="min-w-0 flex-1 flex flex-col">
               <span className="truncate text-[14px] font-medium text-fg-1">{p.name}</span>
-              <span className="pl-mfact"><ProfileFact p={p} /></span>
+              <span className="pl-mfact"><ProfileFact p={p} idle="Start" /></span>
             </span>
           </button>
           {reorder ? (
