@@ -83,11 +83,12 @@ test('another session starts clean', () => {
 });
 
 /** A textarea stand-in: key() presses, then the browser inserts the text. */
-function field() {
-  const el = Object.assign(new EventTarget(), { value: '' });
+function field(dead = () => false) {
+  const el = Object.assign(new EventTarget(), { value: '', setSelectionRange() {} });
   const sent: string[] = [];
-  const stop = listenForCommits(el as unknown as HTMLTextAreaElement, {
+  const stop = listenForCommits(el as unknown as HTMLElement, el as unknown as HTMLTextAreaElement, {
     onCommit: () => {},
+    onDeadKey: dead,
     deliver: (text) => { sent.push(text); el.value = ''; },
   });
   const key = (keyCode: number, data: string) => {
@@ -96,8 +97,13 @@ function field() {
     el.dispatchEvent(ev('beforeinput'));
     el.value += data;
     el.dispatchEvent(ev('input'));
+    el.dispatchEvent(Object.assign(new Event('keyup'), { keyCode }));
   };
-  return { el, sent, stop, key };
+  /** A press that changes nothing in the field. */
+  const bare = (keyCode: number) => {
+    for (const t of ['keydown', 'keyup']) el.dispatchEvent(Object.assign(new Event(t), { keyCode }));
+  };
+  return { el, sent, stop, key, bare };
 }
 
 test('soft-keyboard text is handed over once, as it lands', () => {
@@ -122,4 +128,50 @@ test('cleanup stops listening', () => {
   f.stop();
   f.key(229, 'a');
   assert.deepEqual(f.sent, []);
+});
+
+test('only the swiped word just sent can be erased, not its space', () => {
+  const s = session();
+  s.commit('this');
+  s.commit('then');
+  assert.equal(s.spacer.eraseWord(), '\x7f'.repeat(4));
+  s.send(s.spacer.eraseWord());
+  assert.equal(s.spacer.eraseWord(), '', 'one press erases once');
+  s.commit('next');
+  assert.ok(s.out().endsWith('\x7fnext'), 'the space is still there');
+  s.commit(' is');
+  assert.equal(s.spacer.eraseWord().length, 2);
+  s.commit('word');
+  s.spacer.forgetWord();
+  assert.equal(s.spacer.eraseWord(), '');
+  for (const other of ['a', '\r', 'dictated words']) {
+    s.commit('word');
+    s.send(other);
+    assert.equal(s.spacer.eraseWord(), '');
+  }
+});
+
+test('a dead 229 press wakes the keyboard, and the next key finds a clean field', async () => {
+  let presses = 0;
+  const f = field(() => { presses += 1; return true; });
+  f.key(229, 'word');
+  f.bare(8);
+  assert.equal(presses, 0);
+  for (const type of ['compositionupdate', 'compositionend']) {
+    f.el.dispatchEvent(Object.assign(new Event('keydown'), { keyCode: 229 }));
+    f.el.dispatchEvent(new Event(type));
+    f.el.dispatchEvent(Object.assign(new Event('keyup'), { keyCode: 229 }));
+  }
+  f.el.dispatchEvent(Object.assign(new Event('keydown'), { keyCode: 229, code: 'ShiftLeft' }));
+  f.el.dispatchEvent(Object.assign(new Event('keyup'), { keyCode: 229, code: 'ShiftLeft' }));
+  assert.equal(presses, 0, 'a finished composition or a physical key is not a backspace');
+  f.bare(229);
+  assert.equal(presses, 1);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(f.el.value, ' ');
+  f.key(229, 'next');
+  assert.deepEqual(f.sent, ['word', 'next']);
+  f.bare(229);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(f.el.value, '');
 });

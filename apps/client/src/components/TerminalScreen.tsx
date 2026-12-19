@@ -1319,7 +1319,7 @@ export function TerminalScreen() {
       textarea.addEventListener('compositionstart', () => { composing = true; kickWatchdog(); });
       textarea.addEventListener('compositionupdate', kickWatchdog);
       textarea.addEventListener('compositionend', () => { autoSpacer.noteCommit(); clearComposing(); });
-      stopCommits = listenForCommits(textarea, {
+      stopCommits = listenForCommits(term.element!, textarea, {
         onCommit: (fresh) => {
           // An empty field has nothing accumulated: "them" then "the" is a
           // new word, not a shrunken buffer.
@@ -1327,11 +1327,18 @@ export function TerminalScreen() {
           autoSpacer.noteCommit();
         },
         deliver: (text) => term.input(text),
+        onDeadKey: () => {
+          const erase = autoSpacer.eraseWord();
+          if (erase) term.input(erase);
+          // Or the next single backspace reads as this burst shrinking.
+          sentSoFar = '';
+          return erase !== '';
+        },
       });
       // A (re)focus must always yield a typable terminal — clear any stuck
       // composition and reset the delta tracker so a wedged session recovers.
       textarea.addEventListener('focus', () => { clearComposing(); sentSoFar = ''; });
-      textarea.addEventListener('blur', () => { clearComposing(); sentSoFar = ''; });
+      textarea.addEventListener('blur', () => { clearComposing(); sentSoFar = ''; autoSpacer.forgetWord(); });
       // Suppress mobile keyboard suggestions / browser autocomplete on the
       // hidden input — reduces trigger frequency for the bug above.
       textarea.setAttribute('autocomplete', 'off');

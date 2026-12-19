@@ -768,7 +768,7 @@ export function TerminalPane({
       textarea.addEventListener('compositionstart', onCompositionStart);
       textarea.addEventListener('compositionupdate', onCompositionUpdate);
       textarea.addEventListener('compositionend', onCompositionEnd);
-      stopCommits = listenForCommits(textarea, {
+      stopCommits = listenForCommits(term.element!, textarea, {
         onCommit: (fresh) => {
           // An empty field has nothing accumulated: "them" then "the" is a
           // new word, not a shrunken buffer.
@@ -776,6 +776,13 @@ export function TerminalPane({
           autoSpacer.noteCommit();
         },
         deliver: (text) => term.input(text),
+        onDeadKey: () => {
+          const erase = autoSpacer.eraseWord();
+          if (erase) term.input(erase);
+          // Or the next single backspace reads as this burst shrinking.
+          sentSoFar = '';
+          return erase !== '';
+        },
       });
       // Suppress mobile keyboard suggestions / browser autocomplete on the
       // hidden input — reduces trigger frequency for the bug above.
@@ -828,7 +835,7 @@ export function TerminalPane({
     const focusHandler = () => { resetComposition(); onFocusRef.current(); };
     // Blur clears composition state so the next time this pane is focused
     // and typed into, the textarea doesn't replay accumulated text.
-    const blurHandler = () => resetComposition();
+    const blurHandler = () => { resetComposition(); autoSpacer.forgetWord(); };
     term.textarea?.addEventListener('focus', focusHandler);
     term.textarea?.addEventListener('blur', blurHandler);
 
