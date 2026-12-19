@@ -120,11 +120,13 @@ export function describePending(call: PendingCall | null | undefined, pane: stri
   let top = end;
   while (top >= 0 && !/^[╭─]─{10,}/.test(raw[top])) top--;
   if (top < 0) return null;
-  // One block of it (between dashed rules or blank rows, the title aside) has
-  // to be the command, all of it and nothing more, wrapped or not.
+  // Under the title: perhaps a description, then the command, then Claude's own
+  // notice. The last block before the notice has to be the command, all of it,
+  // wrapped or not; any further block means the dialog holds something else.
   const squash = (t: string) => t.replace(/\s+/g, '');
-  const blocks = rows.slice(top + 2, end).map((l) => (/^[╌┄]*$/.test(l) ? '\0' : squash(l))).join('').split('\0');
-  if (!blocks.includes(squash(call.target))) return null;
+  const blocks = rows.slice(top + 2, end).map((l) => (/^[╌┄]*$/.test(l) ? '\0' : squash(l))).join('').split('\0')
+    .filter((t) => t && !/^(⚠\S*)?ClaudeCode(can't|willautomatically)/.test(t));
+  if (blocks.length > 2 || blocks[blocks.length - 1] !== squash(call.target)) return null;
   const cut = first.length > 140;
   const more = lines.length > 1 ? ` … (${lines.length} lines)` : '';
   return `${call.tool}: ${cut ? `${first.slice(0, 140)}…` : first}${more}`;

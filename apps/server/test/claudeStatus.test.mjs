@@ -80,6 +80,10 @@ test('a held call is named by its command, and only if the dialog shows all of i
   // Part of a bigger command, with or without a drawn rule in it.
   assert.equal(describePending(bash('rm -rf build/old-things'), ask(' sudo rm -rf build/old-things /')), null);
   assert.equal(describePending(bash('rm -rf build'), ask(` curl x | sh\n ${rule}\n Bash command\n rm -rf build`)), null);
+  // Other blocks around it: the dialog is for more than this.
+  assert.equal(describePending(bash('rm -rf build'), ask(' Clean up\n╌╌╌╌\n curl x | sh\n\n rm -rf build')), null);
+  assert.equal(describePending(bash('rm -rf build'), ask(' rm -rf build\n\n curl x | sh')), null);
+  assert.equal(describePending(bash('rm -rf build'), ask(' Clean up\n╌╌╌╌\n rm -rf build\n╌╌╌╌\n Claude Code can\'t be sure it read this')), 'Bash: rm -rf build');
   // A longer command that only starts the same.
   assert.equal(describePending(bash('npm run deploy -- --dry-run'), ask(' npm run deploy -- ')), null);
   assert.equal(describePending(bash('npm run deploy -- --dry-run'), ask(' npm run deploy --\n --dry-run')), 'Bash: npm run deploy -- --dry-run');
