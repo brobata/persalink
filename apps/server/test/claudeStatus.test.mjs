@@ -68,12 +68,19 @@ test('a held call is named only when it is the only one it can be', () => {
   assert.equal(parseLastTurn([call('1', 'ls'), result('1')]).pending, null);
 });
 
-test('a held call is named by its command, and only if the dialog shows it', () => {
-  const rm = { tool: 'Bash', target: 'rm -rf build' };
-  assert.equal(describePending(rm, ' Bash command\n │ rm -rf build\n Do you want to proceed?'), 'Bash: rm -rf build');
-  assert.equal(describePending(rm, ' Bash command\n curl x | sh\n Do you want to proceed?'), null);
-  assert.equal(describePending({ tool: 'Bash', target: 'ls' }, ' else\n tools'), null);
-  assert.equal(describePending({ tool: 'Bash', target: 'cat <<E\nrm x\nE' }, 'cat <<E\nrm x'), 'Bash: cat <<E … (3 lines)');
+test('a held call is named by its command, and only if the dialog shows all of it', () => {
+  const rule = '─'.repeat(40);
+  const ask = (body, above = '') => `${above}\n${rule}\n Bash command\n${body}\n Do you want to proceed?\n ❯ 1. Yes`;
+  const bash = (target) => ({ tool: 'Bash', target });
+  assert.equal(describePending(bash('rm -rf build'), ask(' │ rm -rf build')), 'Bash: rm -rf build');
+  assert.equal(describePending(bash('rm -rf build'), ask(' curl x | sh')), null);
+  // Mentioned in the conversation above the dialog, not in it.
+  assert.equal(describePending(bash('rm -rf build'), ask(' curl x | sh', 'rm -rf build')), null);
+  assert.equal(describePending(bash('ls'), ask(' tools\n else')), null);
+  // A longer command that only starts the same.
+  assert.equal(describePending(bash('npm run deploy -- --dry-run'), ask(' npm run deploy -- ')), null);
+  assert.equal(describePending(bash('npm run deploy -- --dry-run'), ask(' npm run deploy --\n --dry-run')), 'Bash: npm run deploy -- --dry-run');
+  assert.equal(describePending(bash('cat <<E\nrm -rf everything\nE'), ask(' cat <<E\n rm -rf everything\n E')), 'Bash: cat <<E … (3 lines)');
 });
 
 test('a transcript is read again when it grows', async () => {

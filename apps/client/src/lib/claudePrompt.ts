@@ -36,6 +36,9 @@ export interface ClaudePrompt {
    * so answering is several taps and then Next (the right arrow).
    */
   multi?: boolean;
+  /** What the dialog shows above its question (the command, the file): what a
+   *  Yes approves. Set when the prompt was read from a capture. */
+  body?: string;
   /** The form's question tabs, when it asks more than one. */
   steps?: PromptStep[];
 }

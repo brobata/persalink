@@ -112,9 +112,13 @@ export function WaitCard({ session: s, variant, accent, onOpen, onReply, onSent,
   const undo = () => cancelHeld(s.id);
 
   const showSent = !!sent && (sent.key === key || Date.now() - sent.at < SENT_HOLD_MS);
-  // "Do you want to proceed?" says nothing on a card; the preview names the call.
-  const generic = !prompt?.question || /^do you want to /i.test(prompt.question);
-  const question = (generic && previewLine(s, k)) || prompt?.question || (k === 'error' ? 'Stopped on an error' : 'Waiting for you');
+  // "Do you want to proceed?" says nothing on a card, so show the dialog it
+  // sits under: the same text the send checks again (lib/inlineAnswer).
+  const body = prompt?.body?.replace(/\s+/g, ' ') ?? '';
+  const dialog = prompt && /^do you want to /i.test(prompt.question) && body
+    ? (body.length > 300 ? `${body.slice(0, 300)}… (open to read it all)` : body)
+    : '';
+  const question = dialog || prompt?.question || previewLine(s, k) || (k === 'error' ? 'Stopped on an error' : 'Waiting for you');
   const title = sessionTitle(s);
   const age = k === 'error' ? 'Error' : waitAge(s);
 

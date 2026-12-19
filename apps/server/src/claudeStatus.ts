@@ -111,8 +111,19 @@ export function describePending(call: PendingCall | null | undefined, pane: stri
   if (!call) return null;
   const lines = call.target.split('\n');
   const first = lines[0].trim();
-  const shown = pane.split('\n').map((l) => l.replace(/^[\s│┃▎▏|]+|[\s│┃|]+$/g, ''))
-    .some((l) => l === first || (l.length >= 20 && first.startsWith(l)));
+  // Only the dialog counts: from its top rule to the question above option 1.
+  const rows = pane.split('\n').map((l) => l.replace(/^[\s│┃▎▏]+|[\s│┃]+$/g, ''));
+  let end = rows.length - 1;
+  while (end >= 0 && !/^do you want to /i.test(rows[end])) end--;
+  let top = end;
+  while (top >= 0 && !/^─{10,}/.test(rows[top])) top--;
+  if (top < 0) return null;
+  const dialog = rows.slice(top + 1, end);
+  // The whole command, wrapped or not. A short one needs a row of its own:
+  // "ls" is inside too many other words.
+  const squash = (t: string) => t.replace(/\s+/g, '');
+  const shown = dialog.includes(call.target)
+    || (call.target.length >= 20 && squash(dialog.join('')).includes(squash(call.target)));
   if (!shown) return null;
   const cut = first.length > 140;
   const more = lines.length > 1 ? ` … (${lines.length} lines)` : '';

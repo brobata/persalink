@@ -66,6 +66,17 @@ test('confirm: types only while the same question is on screen', () => {
   assert.equal(confirmOption(asked, other, yes), null);
 });
 
+test('confirm: the same question about another command is not the same question', () => {
+  const dialog = (cmd: string, left = '1:16') => [
+    'earlier talk', '─'.repeat(40), ' Bash command', ` │ ${cmd}`, '╌'.repeat(40),
+    ` Will block this request in ${left}`, ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' esc to cancel',
+  ].join('\n');
+  const asked = promptFromCapture(dialog('ls'))!;
+  assert.match(asked.body!, /^Bash command\nls\n/);
+  assert.equal(confirmOption(asked, promptFromCapture(dialog('rm -rf build')), asked.options[0]), null);
+  assert.equal(confirmOption(asked, promptFromCapture(dialog('ls', '0:58')), asked.options[0])?.key, '1');
+});
+
 test('peek key: moves with the preview and the activity', () => {
   const a = peekKey({ id: 'pl-a', preview: 'x', activityAt: 1 });
   assert.notEqual(a, peekKey({ id: 'pl-a', preview: 'y', activityAt: 1 }));
