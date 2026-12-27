@@ -22,6 +22,8 @@ type SpeechRecognitionLike = {
   onresult: ((e: SpeechRecognitionEventLike) => void) | null;
   onerror: ((e: SpeechRecognitionErrorEventLike) => void) | null;
   onend: (() => void) | null;
+  onstart: (() => void) | null;
+  onaudiostart: (() => void) | null;
   onspeechstart: (() => void) | null;
   onspeechend: (() => void) | null;
   start: () => void;
@@ -108,6 +110,8 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
         const lock = await navigator.wakeLock.request('screen');
         // Stopped (or another pane took the mic) while the request was pending.
         if (!wantListeningRef.current) { void lock.release(); return; }
+        // A quick stop/start can leave two requests in flight: keep one lock.
+        if (wakeLockRef.current) { try { void wakeLockRef.current.release(); } catch { /* ignore */ } }
         wakeLockRef.current = lock;
       }
     } catch { /* unsupported / denied — dictation still works, just no keep-awake */ }
@@ -145,6 +149,31 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
     silenceTimerRef.current = setTimeout(() => stopRef.current(), SILENCE_MS);
   }, [clearSilenceTimer]);
 
+  // Two guards against a wedged button (glowing, but nothing listening and a
+  // tap doesn't turn it off). Both wedges come from waiting on an engine event
+  // that a dead recognizer never sends:
+  //  - startWatch: a (re)started recognizer must report in (start/audio/speech/
+  //    result) within START_WATCH_MS, else it's dead and we tear down.
+  //  - stopFallback: after stop(), onend normally arrives with the last words;
+  //    if it hasn't within STOP_FALLBACK_MS, tear down anyway.
+  const START_WATCH_MS = 5_000;
+  const STOP_FALLBACK_MS = 2_000;
+  const startWatchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearStartWatch = useCallback(() => {
+    if (startWatchRef.current) { clearTimeout(startWatchRef.current); startWatchRef.current = null; }
+  }, []);
+  const clearGuardTimers = useCallback(() => {
+    clearStartWatch();
+    if (stopFallbackRef.current) { clearTimeout(stopFallbackRef.current); stopFallbackRef.current = null; }
+  }, [clearStartWatch]);
+  // Times of recent automatic restarts with no words in between. A burst means
+  // the engine is failing in a loop (network, mic held elsewhere): give up
+  // with a message instead of glowing while nothing is heard.
+  const restartTimesRef = useRef<number[]>([]);
+  const RESTART_BURST = 4;
+  const RESTART_WINDOW_MS = 10_000;
+
   // Kill switch: `localStorage.persalink_voice = 'off'` fully disables voice
   // (no SpeechRecognition instance, no listeners, button hidden). Reload the
   // app after toggling. Default is on when the browser supports it.
@@ -159,6 +188,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
   const abandon = useCallback(() => {
     wantListeningRef.current = false;
     clearSilenceTimer();
+    clearGuardTimers();
     releaseWakeLock();
     const rec = recognitionRef.current;
     recognitionRef.current = null;
@@ -166,7 +196,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
     if (rec) {
       try { rec.abort(); } catch { /* ignore */ }
     }
-  }, [releaseWakeLock, clearSilenceTimer]);
+  }, [releaseWakeLock, clearSilenceTimer, clearGuardTimers]);
   // Stable identity for the module-level activeMic slot; `abandon` kept current.
   const ownerRef = useRef({ abandon });
   ownerRef.current.abandon = abandon;
@@ -176,30 +206,36 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
 
   const isSupported = !killed && getCtor() !== null && (typeof window === 'undefined' || window.isSecureContext);
 
-  const start = useCallback(() => {
+  // Full teardown that also gives up the mic slot.
+  const teardown = useCallback(() => {
+    abandon();
+    releaseOwnership();
+  }, [abandon]);
+
+  // Build and start a FRESH recognizer. Every automatic restart gets a new
+  // instance: restarting the ended one from inside its own onend is what
+  // silently failed on Android and left the button glowing over a dead mic.
+  // Returns false if the engine refused to start. `isRestart` arms the start
+  // watchdog: only for automatic restarts, where mic permission is already
+  // granted. On the user's own tap Chrome fires `start` only after the
+  // permission prompt is answered, which can take longer than the watchdog.
+  const spawnRef = useRef<(isRestart: boolean) => boolean>(() => false);
+  spawnRef.current = (isRestart) => {
     const Ctor = getCtor();
-    if (!Ctor) {
-      setError('Speech recognition not supported in this browser');
-      return;
-    }
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      setError('Voice input requires HTTPS');
-      return;
-    }
-    if (recognitionRef.current) return;
-    if (activeMic && activeMic !== ownerRef.current) activeMic.abandon();
-    activeMic = ownerRef.current;
+    if (!Ctor) return false;
     const rec = new Ctor();
     rec.lang = 'en-US';
     rec.continuous = true;
     // Finals only — interim results on Android can make the engine emit
-    // cumulative phrases that ladder ("can you / can you check / ..."). The
-    // silence auto-stop is driven by speech-boundary events instead: clear the
-    // timer while talking, arm it when speech stops.
+    // cumulative phrases that ladder ("can you / can you check / ...").
     rec.interimResults = false;
-    rec.onspeechstart = () => clearSilenceTimer();
+    const alive = () => { if (recognitionRef.current === rec) clearStartWatch(); };
+    rec.onstart = alive;
+    rec.onaudiostart = alive;
+    rec.onspeechstart = () => { alive(); clearSilenceTimer(); };
     rec.onspeechend = () => armSilenceTimer();
     rec.onresult = (e) => {
+      alive();
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
         if (r.isFinal) {
@@ -207,6 +243,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
           if (text) handlerRef.current(text + ' ');
         }
       }
+      restartTimesRef.current = []; // words arrived: the engine is healthy
       // Re-arm after a recognized segment in case onspeechend doesn't fire.
       armSilenceTimer();
     };
@@ -220,11 +257,25 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
       }
     };
     rec.onend = () => {
-      // Abandoned (another pane took the mic, or the page was hidden) — it's
-      // already torn down; restarting here is exactly the ping-pong to avoid.
+      // Abandoned (another pane took the mic, the page was hidden, or a guard
+      // fired) — already torn down; restarting here is the ping-pong to avoid.
       if (recognitionRef.current !== rec) return;
+      clearGuardTimers();
       if (wantListeningRef.current) {
-        try { rec.start(); } catch { /* restart raced with stop */ }
+        const now = Date.now();
+        const recent = restartTimesRef.current.filter((t) => now - t < RESTART_WINDOW_MS);
+        recent.push(now);
+        restartTimesRef.current = recent;
+        if (recent.length > RESTART_BURST) {
+          setError('Dictation keeps dropping. Tap the mic to try again.');
+          teardown();
+          return;
+        }
+        recognitionRef.current = null;
+        if (!spawnRef.current(true)) {
+          setError('Dictation stopped. Tap the mic to try again.');
+          teardown();
+        }
       } else {
         recognitionRef.current = null;
         setIsListening(false);
@@ -233,34 +284,73 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
       }
     };
     recognitionRef.current = rec;
-    wantListeningRef.current = true;
-    setError(null);
     try {
       rec.start();
+    } catch {
+      recognitionRef.current = null;
+      return false;
+    }
+    clearStartWatch();
+    if (!isRestart) return true;
+    startWatchRef.current = setTimeout(() => {
+      if (recognitionRef.current !== rec) return;
+      setError('Dictation stopped. Tap the mic to try again.');
+      teardown();
+    }, START_WATCH_MS);
+    return true;
+  };
+
+  const start = useCallback(() => {
+    if (!getCtor()) {
+      setError('Speech recognition not supported in this browser');
+      return;
+    }
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setError('Voice input requires HTTPS');
+      return;
+    }
+    if (recognitionRef.current) return;
+    if (activeMic && activeMic !== ownerRef.current) activeMic.abandon();
+    activeMic = ownerRef.current;
+    wantListeningRef.current = true;
+    restartTimesRef.current = [];
+    clearGuardTimers();
+    setError(null);
+    if (spawnRef.current(false)) {
       setIsListening(true);
       void acquireWakeLock();
       // Start the silence countdown — if you never say anything, it stops itself.
       armSilenceTimer();
-    } catch (err) {
-      recognitionRef.current = null;
+    } else {
       wantListeningRef.current = false;
       setIsListening(false);
-      releaseWakeLock();
       clearSilenceTimer();
+      clearGuardTimers();
       releaseOwnership();
-      setError(err instanceof Error ? err.message : 'Failed to start');
+      setError('Failed to start');
     }
-  }, [acquireWakeLock, releaseWakeLock, armSilenceTimer, clearSilenceTimer]);
+  }, [acquireWakeLock, armSilenceTimer, clearSilenceTimer, clearGuardTimers]);
 
   const stop = useCallback(() => {
     wantListeningRef.current = false;
     clearSilenceTimer();
     releaseWakeLock();
+    clearGuardTimers();
     const rec = recognitionRef.current;
-    if (rec) {
-      try { rec.stop(); } catch { /* already stopped */ }
-    }
-  }, [releaseWakeLock, clearSilenceTimer]);
+    if (!rec) return;
+    try { rec.stop(); } catch { /* already stopped */ }
+    // A healthy engine answers with onend (delivering the last words) within a
+    // moment. A dead one never does — don't let that leave the button lit.
+    // Release the button WITHOUT aborting: on a slow link the last words may
+    // still be on their way, and onresult delivers them whenever they land.
+    stopFallbackRef.current = setTimeout(() => {
+      stopFallbackRef.current = null;
+      if (recognitionRef.current !== rec) return;
+      recognitionRef.current = null;
+      setIsListening(false);
+      releaseOwnership();
+    }, STOP_FALLBACK_MS);
+  }, [releaseWakeLock, clearSilenceTimer, clearGuardTimers]);
   // Keep stopRef current so the silence timer (armed before `stop` exists in
   // closure scope) always calls the latest stop.
   stopRef.current = stop;
@@ -290,6 +380,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
     return () => {
       wantListeningRef.current = false;
       clearSilenceTimer();
+      clearGuardTimers();
       releaseWakeLock();
       const rec = recognitionRef.current;
       recognitionRef.current = null;
@@ -298,7 +389,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
       }
       if (activeMic === owner) activeMic = null;
     };
-  }, [releaseWakeLock, clearSilenceTimer]);
+  }, [releaseWakeLock, clearSilenceTimer, clearGuardTimers]);
 
   const abort = useCallback(() => {
     if (!recognitionRef.current) return;
