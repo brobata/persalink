@@ -5,6 +5,7 @@
  *   (https/localhost) — falls back to `isSupported = false` otherwise.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { voiceLog } from './voiceLog';
 
 type SpeechRecognitionResultLike = {
   isFinal: boolean;
@@ -22,6 +23,8 @@ type SpeechRecognitionLike = {
   onresult: ((e: SpeechRecognitionEventLike) => void) | null;
   onerror: ((e: SpeechRecognitionErrorEventLike) => void) | null;
   onend: (() => void) | null;
+  onstart: (() => void) | null;
+  onaudiostart: (() => void) | null;
   onspeechstart: (() => void) | null;
   onspeechend: (() => void) | null;
   start: () => void;
@@ -62,6 +65,9 @@ const AUTO_STOP_ON_SILENCE = (() => {
 // whose onend restarts it... an endless ping-pong that freezes the app. So
 // starting dictation in any pane first hard-stops whichever pane has the mic.
 let activeMic: { abandon: () => void } | null = null;
+
+// Numbers each recognizer so the voice log can tell them apart.
+let recSeq = 0;
 
 /** Whether dictation can run here at all (a recognizer exists, the page is a
  *  secure context, and the kill switch is off). Callable outside the hook, so
@@ -142,7 +148,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
   const armSilenceTimer = useCallback(() => {
     if (!AUTO_STOP_ON_SILENCE) return; // desktop: never auto-stop (would cut live speech)
     clearSilenceTimer();
-    silenceTimerRef.current = setTimeout(() => stopRef.current(), SILENCE_MS);
+    silenceTimerRef.current = setTimeout(() => { voiceLog('silence-timeout'); stopRef.current(); }, SILENCE_MS);
   }, [clearSilenceTimer]);
 
   // Kill switch: `localStorage.persalink_voice = 'off'` fully disables voice
@@ -157,6 +163,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
   // abort so the late onend sees a stale instance and neither restarts nor
   // clobbers state.
   const abandon = useCallback(() => {
+    voiceLog('abandon', recognitionRef.current ? 'had-rec' : 'no-rec');
     wantListeningRef.current = false;
     clearSilenceTimer();
     releaseWakeLock();
@@ -186,10 +193,12 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
       setError('Voice input requires HTTPS');
       return;
     }
-    if (recognitionRef.current) return;
-    if (activeMic && activeMic !== ownerRef.current) activeMic.abandon();
+    if (recognitionRef.current) { voiceLog('start-skipped', 'rec-exists'); return; }
+    if (activeMic && activeMic !== ownerRef.current) { voiceLog('take-mic-from-other-pane'); activeMic.abandon(); }
     activeMic = ownerRef.current;
     const rec = new Ctor();
+    const id = `r${++recSeq}`;
+    voiceLog('start', id);
     rec.lang = 'en-US';
     rec.continuous = true;
     // Finals only — interim results on Android can make the engine emit
@@ -197,13 +206,16 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
     // silence auto-stop is driven by speech-boundary events instead: clear the
     // timer while talking, arm it when speech stops.
     rec.interimResults = false;
-    rec.onspeechstart = () => clearSilenceTimer();
-    rec.onspeechend = () => armSilenceTimer();
+    rec.onstart = () => voiceLog('engine-start', id);
+    rec.onaudiostart = () => voiceLog('audio-start', id);
+    rec.onspeechstart = () => { voiceLog('speech-start', id); clearSilenceTimer(); };
+    rec.onspeechend = () => { voiceLog('speech-end', id); armSilenceTimer(); };
     rec.onresult = (e) => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
         if (r.isFinal) {
           const text = r[0].transcript.trim();
+          voiceLog('result', `${id} ${text.length} chars`);
           if (text) handlerRef.current(text + ' ');
         }
       }
@@ -211,6 +223,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
       armSilenceTimer();
     };
     rec.onerror = (e) => {
+      voiceLog('error', `${id} ${e.error}`);
       if (e.error === 'no-speech' || e.error === 'aborted') return;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         // Two different causes the browser reports alike; say which one.
@@ -225,9 +238,12 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
     rec.onend = () => {
       // Abandoned (another pane took the mic, or the page was hidden) — it's
       // already torn down; restarting here is exactly the ping-pong to avoid.
-      if (recognitionRef.current !== rec) return;
+      const current = recognitionRef.current === rec;
+      voiceLog('end', `${id} ${current ? 'current' : 'stale'} want=${wantListeningRef.current}`);
+      if (!current) return;
       if (wantListeningRef.current) {
-        try { rec.start(); } catch { /* restart raced with stop */ }
+        try { rec.start(); voiceLog('restart', id); }
+        catch (err) { voiceLog('restart-threw', `${id} ${err instanceof Error ? err.name : String(err)}`); /* restart raced with stop */ }
       } else {
         recognitionRef.current = null;
         setIsListening(false);
@@ -245,6 +261,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
       // Start the silence countdown — if you never say anything, it stops itself.
       armSilenceTimer();
     } catch (err) {
+      voiceLog('start-threw', `${id} ${err instanceof Error ? err.name : String(err)}`);
       recognitionRef.current = null;
       wantListeningRef.current = false;
       setIsListening(false);
@@ -256,6 +273,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
   }, [acquireWakeLock, releaseWakeLock, armSilenceTimer, clearSilenceTimer]);
 
   const stop = useCallback(() => {
+    voiceLog('stop', recognitionRef.current ? 'had-rec' : 'no-rec');
     wantListeningRef.current = false;
     clearSilenceTimer();
     releaseWakeLock();
@@ -269,6 +287,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
   stopRef.current = stop;
 
   const toggle = useCallback(() => {
+    voiceLog('tap', recognitionRef.current ? 'to-stop' : 'to-start');
     if (recognitionRef.current) stop();
     else start();
   }, [start, stop]);
@@ -280,6 +299,7 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === 'hidden' && recognitionRef.current) {
+        voiceLog('page-hidden');
         abandon();
         releaseOwnership();
       }

@@ -6,6 +6,7 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { setVoiceLogSender } from '../lib/voiceLog';
 import type {
   SessionInfo, Profile, HealthStatus, ServerMessage, TmuxWindowInfo, Snippet,
 } from '@persalink/shared/protocol';
@@ -1048,6 +1049,11 @@ function handleServerMessage(
       break;
 
     case 'auth.ok': {
+      setVoiceLogSender((m) => {
+        if (!wsClient?.isOpen()) return false;
+        wsClient.send(m);
+        return true;
+      });
       // The server says this is the public door but the page didn't know
       // (pl_door cookie blocked/cleared, or an offline shell). Never let the
       // login reach localStorage on that machine: mark the door, wipe, reload.

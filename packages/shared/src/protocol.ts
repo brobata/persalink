@@ -240,6 +240,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('push.test') }),
   // Keepalive
   z.object({ type: z.literal('ping') }),
+  // Dictation diagnostics: what the browser's speech engine did, written to
+  // ~/.persalink/voice.log. Events and counts only, never the words spoken.
+  z.object({ type: z.literal('client.voiceLog'), device: z.string().max(300), entries: z.array(z.object({
+    t: z.number(), ev: z.string().max(40), d: z.string().max(200).optional(),
+  })).max(200) }),
   /** Revoke the login this connection is using (Sign out). */
   z.object({ type: z.literal('auth.logout') }),
 ]);

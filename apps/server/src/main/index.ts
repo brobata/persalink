@@ -28,6 +28,7 @@ import { PushManager } from '../pushManager';
 import { PROTOCOL_VERSION, parseClientMessage } from '@persalink/shared/protocol';
 import { extractLinks } from '@persalink/shared/links';
 import { LogManager } from '../logManager';
+import { appendVoiceLog } from '../voiceLog';
 import { SnippetManager } from '../snippetManager';
 import { LinkBridge, linkBridgeEnv, type OpenRequest } from '../linkBridge';
 import { getClaudeReply, getClaudeText } from '../claudeSessions';
@@ -1217,6 +1218,11 @@ async function handleMessage(client: ConnectedClient, message: ClientMessage): P
 
     case 'ping': {
       send(client, { type: 'pong' });
+      break;
+    }
+
+    case 'client.voiceLog': {
+      appendVoiceLog(client.id, message.device, message.entries);
       break;
     }
 
