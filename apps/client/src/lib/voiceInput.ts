@@ -213,7 +213,10 @@ export function useVoiceInput(onFinalTranscript: (text: string) => void): VoiceI
     rec.onerror = (e) => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        setError('Microphone permission denied');
+        // Two different causes the browser reports alike; say which one.
+        setError(e.error === 'not-allowed'
+          ? 'Microphone blocked: allow it for this site in the browser (and in Windows microphone privacy settings)'
+          : "This browser's speech service isn't available here. Try Chrome or Edge.");
         wantListeningRef.current = false;
       } else {
         setError(e.error);
